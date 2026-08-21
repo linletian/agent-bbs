@@ -1,0 +1,3 @@
+[PASS] T7 role-closed | architecture.md | count=1 expect-eq1
+[PASS] T7 ban-boundary | architecture.md | count=1 expect-eq1
+[PASS] T7 v1x-note | architecture.md | count=1 expect-eq1

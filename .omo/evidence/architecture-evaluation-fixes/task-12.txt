@@ -1,0 +1,2 @@
+[PASS] T12 version-floor | architecture.md | count=1 expect-eq1
+[PASS] T12 3.40 | architecture.md | count=1 expect-ge1

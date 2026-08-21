@@ -1,0 +1,3 @@
+[PASS] T4 idempotent | architecture.md | count=1 expect-ge1
+[PASS] T4 non-idempotent | architecture.md | count=1 expect-ge1
+[PASS] T4 resume-cmd | architecture.md | count=2 expect-ge2

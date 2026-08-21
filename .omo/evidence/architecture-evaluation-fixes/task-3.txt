@@ -1,0 +1,3 @@
+[PASS] T3 timeout-field | architecture.md | count=1 expect-ge1
+[PASS] T3 boundary4 | architecture.md | count=1 expect-eq1
+[PASS] T3 timeout-action | architecture.md | count=1 expect-ge1
