@@ -162,4 +162,28 @@ audit-only 事件(token issue/revoke / config change / admin op)没有对应业�
 | 参考项目 | `/Users/linletian/Documents/GithubRepo/oh-my-openagent` |
 | 验证项 | `AGENT_ELIGIBILITY_REGISTRY`、`pendingInjectedMessageIds`/`lastInjectedTurnMarker` 均在参考项目交叉验证属实 |
 | 风险条目数 | 13(高 3 + 中 4 + 低 6) |
-| 后续动作 | 待 owner 决定是否落地修正;修正应走 `discussions/` 决策流程,不直接改被评审文档 |
+| 后续动作 | 已落地修正,见下方闭环表 |
+
+---
+
+## 五、闭环状态(2026-08-21)
+
+13 条评审发现全部修复闭环,commit `dbf990a`。验证:43 条 grep 验收全 PASS(`.omo/evidence/architecture-evaluation-fixes/task-{1..13}.txt`),Final Wave F1-F4 全 APPROVE。
+
+| R 项 | 状态 | 落点 |
+|---|---|---|
+| R1 | ✅ 已闭环 | arch §H.3/§C/§L.2:event_seq 表统一分配 |
+| R2 | ✅ 已闭环 | req §4.6:对齐 §C 重建策略 |
+| R3 | ✅ 已闭环 | arch §F.1 invokeTimeoutMs + §F.4 边界 4 |
+| R4 | ✅ 已闭环 | arch §I.1 幂等分类 + §M.2 resume 子命令 |
+| R5 | ✅ 已闭环 | arch §D.3:turn 内去重边界声明 |
+| R6 | ✅ 已闭环 | arch §D.2/§I.2/§S + req §3.3:cancelled 终态 |
+| R7 | ✅ 已闭环 | arch §K.2:role ban 边界声明 |
+| R8 | ✅ 已闭环 | arch §F.3:eligibility 表述去冗余 |
+| R9 | ✅ 已闭环 | arch §J.1:audit-only 事件走 event_seq |
+| R10 | ✅ 已闭环 | arch §I.1:allowlist 仅作用 call_http |
+| R11 | ✅ 已闭环 | arch §M.2:serve status 子命令 |
+| R12 | ✅ 已闭环 | arch §F.4 + §M.2:agent restart 出口 |
+| R13 | ✅ 已闭环 | arch §C:SQLite ≥ 3.40 |
+
+**终审额外闭环**(F2 发现):req §6:433 export 措辞对齐 §3.6;arch §O 借鉴清单移除 turn marker 字段名;req §3.3/§4.6 标点全角化;req §3.6 "全量"→"单 thread 完整内容"消歧。

@@ -235,21 +235,27 @@
 
 修复项落地后,在 `architecture-evaluation.md` 第四节"评审元信息"末尾维护闭环表:
 
-| R 项 | 状态 | 闭环日期 | 落地 commit/PR | 备注 |
+| R 项 | 状态 | 闭环日期 | 落地 commit | 备注 |
 |---|---|---|---|---|
-| R1 | 待决策 | - | - | G1.1 议题待开 |
-| R2 | 待决策 | - | - | G3.1 议题待开 |
-| R3 | 待决策 | - | - | G2.1 议题待开 |
-| R4 | 待 G2.1 | - | - | 跟随 |
-| R5 | 待执行 | - | - | G4.1 无需决策 |
-| R6 | 待决策 | - | - | G3.2 议题待开 |
-| R7 | 待决策 | - | - | G3.3 议题待开 |
-| R8 | 待执行 | - | - | G5.1 |
-| R9 | 待 G1.1 | - | - | 跟随 |
-| R10 | 待执行 | - | - | G5.2 |
-| R11 | 待执行 | - | - | G5.3 |
-| R12 | 待执行 | - | - | G4.2 |
-| R13 | 待决策 | - | - | G5.4(轻量,版本号即可) |
+| R1 | 已闭环 | 2026-08-21 | dbf990a | D1 选 A(event_seq 表);arch §H.3/§C/§L.2 落地 |
+| R2 | 已闭环 | 2026-08-21 | dbf990a | D3 选 X(改 req §4.6);arch §C 保持重建策略 |
+| R3 | 已闭环 | 2026-08-21 | dbf990a | D2 选 A;arch §F.1 invokeTimeoutMs + §F.4 边界 4 |
+| R4 | 已闭环 | 2026-08-21 | dbf990a | 随 D2;arch §I.1 幂等/非幂等分类 + §M.2 resume 子命令 |
+| R5 | 已闭环 | 2026-08-21 | dbf990a | arch §D.3 turn 内去重边界声明(v1.0 不保证,hook 方幂等) |
+| R6 | 已闭环 | 2026-08-21 | dbf990a | D4 选 X(cancelled 终态);arch §D.2/§I.2/§S + req §3.3 同步 |
+| R7 | 已闭环 | 2026-08-21 | dbf990a | D5 选 X(ban 不作用 role);arch §K.2 边界声明 |
+| R8 | 已闭环 | 2026-08-21 | dbf990a | arch §F.3 表述去冗余 |
+| R9 | 已闭环 | 2026-08-21 | dbf990a | 随 D1;arch §J.1 audit-only 事件统一走 event_seq |
+| R10 | 已闭环 | 2026-08-21 | dbf990a | arch §I.1 allowlist 仅作用 call_http 声明 |
+| R11 | 已闭环 | 2026-08-21 | dbf990a | arch §M.2 `bbs-admin serve status` |
+| R12 | 已闭环 | 2026-08-21 | dbf990a | arch §F.4 类别 B 出口 + §M.2 `bbs-admin agent restart` |
+| R13 | 已闭环 | 2026-08-21 | dbf990a | D6;arch §C SQLite ≥ 3.40 钉死 |
+
+> **D1-D6 全部按推荐项拍板落地**(seq=event_seq 表 / invoke 超时=5min+resume force / §4.6 对齐 §C / cancelled 终态 / ban 不作用 role / SQLite≥3.40)。
+>
+> **终审额外闭环**(F2 发现,超出 R1-R13):req §6:433 export 措辞与 §3.6 对齐;arch §O 借鉴清单移除 turn marker 字段名;req §3.3/§4.6 标点全角化;req §3.6 "全量"→"单 thread 完整内容"消歧。
+>
+> 验证证据:`.omo/evidence/architecture-evaluation-fixes/task-{1..13}.txt`(43 条 grep 验收全 PASS);Final Wave F1-F4 全 APPROVE。
 
 ---
 
