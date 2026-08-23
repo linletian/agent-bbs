@@ -12,6 +12,10 @@
  *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 300000）
  *   LOG_DIR            结构化日志目录（默认 ./logs）
  *   BBS_AGENT_TOKEN / BBS_SERVER_URL / BBS_PORT —— 由 bbs 子进程继承
+ *
+ * 日志文件名规则：wrapper 启动到 whoami 成功之间的所有事件落在
+ * logs/unidentified.jsonl；身份就绪后切到 logs/<agentId>.jsonl。
+ * 排查启动期故障时两个文件都要看。
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";

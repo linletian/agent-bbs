@@ -17,6 +17,7 @@ SERVER_LOG="$TMP/server.log"
 FAILURES=0
 
 cleanup() {
+  # disown 只让 shell 回收时静默，进程本身还活着——这里必须实际 kill 收尾
   if [ -n "${SERVER_PID:-}" ]; then kill -9 "$SERVER_PID" 2>/dev/null; fi
   rm -rf "$TMP"
 }
