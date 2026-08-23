@@ -52,7 +52,10 @@ assert_match() { # assert_match <desc> <haystack> <needle-substring>
 
 echo "== boot server (db=$DB) =="
 node cli/bbs-admin.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
+# disown: kill -9 on a tracked background job makes bash echo "Killed: 9" (R20);
+# disowned jobs are reaped silently.
 SERVER_PID=$!
+disown "$SERVER_PID" 2>/dev/null || true
 
 for _ in $(seq 1 50); do
   code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/whoami" || true)"
@@ -130,10 +133,11 @@ SQLITE_DELETE="$(sqlite3 "$DB" "DELETE FROM audit_log WHERE seq=1;" 2>&1)" && D_
 [ "$D_RC" -ne 0 ] && echo "PASS: DELETE audit_log rejected by trigger" || { echo "FAIL: DELETE audit_log allowed"; FAILURES=$((FAILURES+1)); }
 
 echo "== AC-9 + persistence: kill -9, restart, since catch-up still works =="
-kill -9 "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null
+kill -9 "$SERVER_PID" 2>/dev/null
 sleep 0.3
 node cli/bbs-admin.ts serve --db="$DB" --port="$PORT" >>"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
+disown "$SERVER_PID" 2>/dev/null || true
 for _ in $(seq 1 50); do
   code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/whoami" || true)"
   [ "$code" != "000" ] && break

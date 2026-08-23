@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Agent BBS — minimal MVP (single owner + opencode agents)",
+  "//": "node_modules intentionally not tracked; run 'npm ci' after clone",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -13,8 +14,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "serve": "node cli/bbs-admin.ts serve",
-    "smoke": "bash scripts/smoke.sh"
+    "serve": "NODE_NO_WARNINGS=1 node cli/bbs-admin.ts serve",
+    "smoke": "NODE_NO_WARNINGS=1 bash scripts/smoke.sh"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
