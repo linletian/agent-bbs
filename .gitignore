@@ -1,1 +1,5 @@
 .DS_Store
+
+# OMO / Atlas agent runtime workspace — session continuation, plans, evidence, etc.
+# Not source code; do not track.
+.omo/
