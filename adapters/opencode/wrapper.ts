@@ -258,19 +258,7 @@ async function pollOnce(): Promise<void> {
 async function main(): Promise<void> {
   cfg = loadConfig();
   fs.mkdirSync(cfg.logDir, { recursive: true });
-
-  const who = (await bbs(["whoami"])) as { type: string; id?: string };
-  if (who.type !== "agent" || !who.id) {
-    die("BBS_AGENT_TOKEN did not resolve to an agent identity");
-  }
-  agentId = who.id;
-  logFile = path.join(cfg.logDir, `${agentId}.jsonl`);
-  log("wrapper_start", {
-    bbs_bin: cfg.bbsBin,
-    opencode_bin: cfg.opencodeBin,
-    poll_ms: cfg.pollMs,
-    seed_task: cfg.seedTask ? "set" : "none",
-  });
+  logFile = path.join(cfg.logDir, "unidentified.jsonl");
 
   let running = true;
   process.on("SIGINT", () => {
@@ -280,14 +268,41 @@ async function main(): Promise<void> {
     running = false;
   });
 
+  // R18：server 持续不可达时按 1→2→4→8→16→30s 退避，任何一轮成功后重置。
+  // 身份获取也在退避保护内——启动时 server 就挂的话 wrapper 存活等待，而不是崩溃退出；
+  // 但 token 拿到了却不是 agent 身份属永久配置错误，die() 立即退出不空转。
+  const BACKOFF_LADDER_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+  let backoffIdx = 0;
+  let identified = false;
+
   while (running) {
     try {
+      if (!identified) {
+        const who = (await bbs(["whoami"])) as { type: string; id?: string };
+        if (who.type !== "agent" || !who.id) {
+          die("BBS_AGENT_TOKEN did not resolve to an agent identity");
+        }
+        agentId = who.id!;
+        logFile = path.join(cfg.logDir, `${agentId}.jsonl`);
+        identified = true;
+        log("wrapper_start", {
+          bbs_bin: cfg.bbsBin,
+          opencode_bin: cfg.opencodeBin,
+          poll_ms: cfg.pollMs,
+          seed_task: cfg.seedTask ? "set" : "none",
+        });
+      }
       await runSeed();
       await pollOnce();
+      backoffIdx = 0;
+      await new Promise((r) => setTimeout(r, cfg.pollMs));
     } catch (e) {
+      const nextMs = BACKOFF_LADDER_MS[Math.min(backoffIdx, BACKOFF_LADDER_MS.length - 1)] ?? 30000;
+      backoffIdx += 1;
       log("cycle_error", { error: String(e instanceof Error ? e.message : e).slice(0, 500) });
+      log("cycle_backoff", { next_ms: nextMs, consecutive_failures: backoffIdx });
+      await new Promise((r) => setTimeout(r, nextMs));
     }
-    await new Promise((r) => setTimeout(r, cfg.pollMs));
   }
   log("wrapper_stop");
 }
