@@ -53,7 +53,7 @@ assert_match() { # assert_match <desc> <haystack> <needle-substring>
 
 echo "== boot server (db=$DB) =="
 node cli/bbs-admin.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
-# disown: kill -9 on a tracked background job makes bash echo "Killed: 9" (R20);
+# disown: kill -9 on a tracked background job makes bash echo "Killed: 9";
 # disowned jobs are reaped silently.
 SERVER_PID=$!
 disown "$SERVER_PID" 2>/dev/null || true

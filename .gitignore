@@ -3,4 +3,9 @@
 # OMO / Atlas agent runtime workspace — session continuation, plans, evidence, etc.
 # Not source code; do not track.
 .omo/
+
+# Temporary review scratchpads — one-off code/design review working notes.
+# Not source code; deleted after the corresponding review is confirmed.
+.reviews/
+
 node_modules/

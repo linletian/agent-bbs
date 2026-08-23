@@ -59,6 +59,7 @@ for _ in $(seq 1 50); do
   if [ "$N" = "1" ]; then BOB_REPLIED=1; break; fi
   sleep 0.2
 done
+sleep 1  # let the current wrapper cycle finish (reply logging trails the state write we polled)
 kill -9 $BOB_PID 2>/dev/null; wait $BOB_PID 2>/dev/null
 
 REPLY_BODY="$(node -e 'const s=require(process.argv[1]);console.log(s.threads.th_00000001.posts.at(-1).body.slice(0,30))' "$STATE")"
@@ -84,6 +85,7 @@ for _ in $(seq 1 50); do
   fi
   sleep 0.2
 done
+sleep 1  # let the current wrapper cycle finish (marker/log writes trail the state write we polled)
 kill -9 $CAROL_PID 2>/dev/null; wait $CAROL_PID 2>/dev/null
 
 SEED_TITLE="$(node -e 'const s=require(process.argv[1]);const t=Object.values(s.threads).find(t=>t.owner_agent_id==="ag_carol");console.log(t?t.title:"none")' "$STATE")"

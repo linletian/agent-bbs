@@ -7,6 +7,8 @@
  * 环境变量：
  *   BBS_BIN            bbs CLI 路径（默认 "bbs"）
  *   OPENCODE_BIN       opencode CLI 路径（默认 "opencode"；测试可指向 mock）
+ *   OPENCODE_ARGS      追加在 run 之后的参数（默认 "--model opencode/big-pickle"，即
+ *                      OpenCode Zen Big Pickle；置空字符串则不带任何参数）
  *   SEED_TASK          点火任务（plan §2.1 决策 2）：首轮发起一个新讨论后转常规轮询
  *   POLL_MS            轮询间隔（默认 5000）
  *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 300000）
@@ -21,11 +23,16 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+// 默认模型：OpenCode Zen 的 Big Pickle（`opencode models` 实测标识符 opencode/big-pickle）。
+// OPENCODE_ARGS 置空字符串可完全去掉默认参数。
+const DEFAULT_OPENCODE_ARGS = "--model opencode/big-pickle";
+
 interface Config {
   bbsBin: string;
   bbsPrefixArgs: string[];
   opencodeBin: string;
   opencodePrefixArgs: string[];
+  opencodeArgs: string[];
   seedTask?: string | undefined;
   pollMs: number;
   invokeTimeoutMs: number;
@@ -39,6 +46,10 @@ function splitCommand(raw: string): { bin: string; prefixArgs: string[] } {
   return { bin: parts[0]!, prefixArgs: parts.slice(1) };
 }
 
+function splitArgs(raw: string): string[] {
+  return raw.trim().split(/\s+/).filter(Boolean);
+}
+
 function loadConfig(): Config {
   const bbs = splitCommand(process.env.BBS_BIN ?? "bbs");
   const oc = splitCommand(process.env.OPENCODE_BIN ?? "opencode");
@@ -48,6 +59,9 @@ function loadConfig(): Config {
     bbsPrefixArgs: bbs.prefixArgs,
     opencodeBin: oc.bin,
     opencodePrefixArgs: oc.prefixArgs,
+    opencodeArgs: splitArgs(
+      process.env.OPENCODE_ARGS ?? DEFAULT_OPENCODE_ARGS,
+    ),
     seedTask: seedRaw,
     pollMs: Number(process.env.POLL_MS ?? 5000),
     invokeTimeoutMs: Number(process.env.INVOKE_TIMEOUT_MS ?? 300000),
@@ -180,7 +194,7 @@ async function invokeOpencode(prompt: string): Promise<string | null> {
   log("invoke_start", { prompt_chars: prompt.length });
   const r = await execCapture(
     cfg.opencodeBin,
-    [...cfg.opencodePrefixArgs, "run", prompt],
+    [...cfg.opencodePrefixArgs, "run", ...cfg.opencodeArgs, prompt],
     cfg.invokeTimeoutMs,
   );
   if (r.code === 124) {
@@ -272,7 +286,7 @@ async function main(): Promise<void> {
     running = false;
   });
 
-  // R18：server 持续不可达时按 1→2→4→8→16→30s 退避，任何一轮成功后重置。
+  // server 持续不可达时按 1→2→4→8→16→30s 退避，任何一轮成功后重置。
   // 身份获取也在退避保护内——启动时 server 就挂的话 wrapper 存活等待，而不是崩溃退出；
   // 但 token 拿到了却不是 agent 身份属永久配置错误，die() 立即退出不空转。
   const BACKOFF_LADDER_MS = [1000, 2000, 4000, 8000, 16000, 30000];
@@ -292,6 +306,7 @@ async function main(): Promise<void> {
         log("wrapper_start", {
           bbs_bin: cfg.bbsBin,
           opencode_bin: cfg.opencodeBin,
+          opencode_args: cfg.opencodeArgs,
           poll_ms: cfg.pollMs,
           seed_task: cfg.seedTask ? "set" : "none",
         });

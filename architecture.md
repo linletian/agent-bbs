@@ -11,7 +11,7 @@ MVP 已按 `docs/plans/mvp/mvp-plan.md` v0.2 落地最小闭环(opencode 单 ada
 
 1. **SQLite 驱动**:MVP 用 Node ≥24 内建 `node:sqlite`(DatabaseSync),非独立驱动;见 §C。
 2. **审计 401 豁免**:无法归属身份的请求(无效/缺失 token)不写审计;见 §J。
-3. **Adapter 形态**:opencode 以 wrapper 轮询代位 hook 注入(plan 偏差 #1),§F 的类别 A hook 描述对 MVP 不适用。
+3. **Adapter 形态**:opencode 以 wrapper 轮询代位 hook 注入(plan 偏差 #1),§F 的类别 A hook 描述对 MVP 不适用。模型选择由 wrapper 内部决定(环境变量 `OPENCODE_ARGS`,默认 OpenCode Zen Big Pickle)。
 
 ---
 
