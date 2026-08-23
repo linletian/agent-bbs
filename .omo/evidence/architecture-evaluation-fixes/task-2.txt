@@ -1,3 +1,0 @@
-[PASS] T2 old-removed | requirements.md | count=0 expect-eq0
-[PASS] T2 rebuild | requirements.md | count=1 expect-eq1
-[PASS] T2 alter | requirements.md | count=1 expect-eq1

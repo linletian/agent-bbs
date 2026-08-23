@@ -1,3 +1,0 @@
-[PASS] T5 dedup-decl | architecture.md | count=1 expect-eq1
-[PASS] T5 turn-marker | architecture.md | count=1 expect-ge1
-[PASS] T5 hook-idem | architecture.md | count=1 expect-eq1

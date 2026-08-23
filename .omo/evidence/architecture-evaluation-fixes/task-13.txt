@@ -1,9 +1,0 @@
-[PASS] T13a old-removed | requirements.md | count=0 expect-eq0
-[PASS] T13a new-fullwidth | requirements.md | count=1 expect-eq1
-[PASS] T13c parens-fullwidth | requirements.md | count=1 expect-eq1
-[PASS] T13c colon-fullwidth | requirements.md | count=1 expect-eq1
-[PASS] T2-preserved | requirements.md | count=1 expect-eq1
-[PASS] T6-preserved | requirements.md | count=1 expect-ge1
-[PASS] T13b removed | architecture.md | count=0 expect-eq0
-[PASS] T13b new | architecture.md | count=1 expect-eq1
-[PASS] T13b only-D3-remains | architecture.md | count=1 expect-eq1

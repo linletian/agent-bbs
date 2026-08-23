@@ -1,2 +1,0 @@
-[PASS] T8 old-removed | architecture.md | count=0 expect-eq0
-[PASS] T8 new-text | architecture.md | count=1 expect-ge1

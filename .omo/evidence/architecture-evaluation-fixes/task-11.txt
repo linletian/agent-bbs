@@ -1,2 +1,0 @@
-[PASS] T11 restart-cmd | architecture.md | count=2 expect-ge2
-[PASS] T11 wrapper-pull | architecture.md | count=2 expect-ge1

@@ -1,2 +1,0 @@
-[PASS] T10 serve-status | architecture.md | count=1 expect-ge1
-[PASS] T10 pid | architecture.md | count=1 expect-ge1

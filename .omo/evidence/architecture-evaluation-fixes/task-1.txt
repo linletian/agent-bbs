@@ -1,5 +1,0 @@
-[PASS] T1 event_seq | architecture.md | count=4 expect-ge3
-[PASS] T1 rowid-pin | architecture.md | count=1 expect-eq1
-[PASS] T1 audit-only | architecture.md | count=1 expect-eq1
-[PASS] T1 old-removed | architecture.md | count=0 expect-eq0
-[PASS] T1 L2-sync | architecture.md | count=1 expect-ge1

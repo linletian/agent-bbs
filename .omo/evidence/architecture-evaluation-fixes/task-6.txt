@@ -1,4 +1,0 @@
-[PASS] T6 enum+sm | architecture.md | count=2 expect-ge2
-[PASS] T6 S-cancelled | architecture.md | count=1 expect-ge1
-[PASS] T6 old-S-removed | architecture.md | count=0 expect-eq0
-[PASS] T6 req-sync | requirements.md | count=1 expect-ge1

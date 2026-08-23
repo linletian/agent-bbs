@@ -1,2 +1,0 @@
-[PASS] T9 scope-in | architecture.md | count=1 expect-ge1
-[PASS] T9 scope-out | architecture.md | count=1 expect-ge1
