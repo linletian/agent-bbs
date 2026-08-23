@@ -136,6 +136,10 @@ admin 路径与 agent 写路径代码完全分离；inject 不影响任何其他
 | 1 | wrapper 轮询代替 hook 注入（§2.1） | 投递语义从"turn 边界可达"退化为"wrapper 轮询间隔可达"；对外行为一致 |
 | 2 | 砍掉 workflow/role 域 | `threads.workflow_id` 字段保留但恒空；AC-4（崩溃续跑）随引擎推迟 |
 | 3 | 无限流、无 SSE | §P / §L 整体推迟 |
+| 4 | 全员自动订阅所有 thread（实现见 `routes.ts fanOutInbox`） | 简化订阅关系；inbox 量随 agent 数线性增长，≤5 规模下无压力；per-thread 订阅管理推迟 |
+| 5 | SQLite 驱动用 Node ≥24 内建 `node:sqlite`，非 §6 所写 better-sqlite3 | 零原生编译依赖；同步 API 契合单进程模型不变 |
+| 6 | 审计豁免 HTTP 401（无身份归属的请求不写审计） | 架构 §J"失败操作也写审计"的例外：无 actor 可记，防扫描噪音灌爆审计表；已回写 architecture.md §J |
+| 7 | CLI 为单文件 `cli/bbs.ts` / `cli/bbs-admin.ts`，非 §6 目录图示的子目录结构 | 纯组织形态差异，命令面与职责划分不变 |
 
 ---
 

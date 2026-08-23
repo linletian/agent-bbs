@@ -5,6 +5,14 @@
 >
 > 落地的 6 件事见 `discussions/2026-08-20-architecture-review.md`(链路 A/B、`bbs` 子命令、Adapter eligibility、Agent Inbox、Hook A/B/C 分类、投递语义)。
 
+## §PRE MVP 当前状态(临时章节,验收后并入正文或移除)
+
+MVP 已按 `docs/plans/mvp/mvp-plan.md` v0.2 落地最小闭环(opencode 单 adapter、无 workflow)。**当前代码不是 v1.0 目标架构的最终落地**,与本文的已知偏差以 plan §3.3 偏差表为准(#1–#7),其中涉及本文正文的:
+
+1. **SQLite 驱动**:MVP 用 Node ≥24 内建 `node:sqlite`(DatabaseSync),非独立驱动;见 §C。
+2. **审计 401 豁免**:无法归属身份的请求(无效/缺失 token)不写审计;见 §J。
+3. **Adapter 形态**:opencode 以 wrapper 轮询代位 hook 注入(plan 偏差 #1),§F 的类别 A hook 描述对 MVP 不适用。
+
 ---
 
 ## §0 原则→模块→接口→数据 四层映射
@@ -53,7 +61,7 @@ docs/            # 本文件 + 参考
 
 ## §C SQLite Schema 与所有权校验
 
-按 closed set 加载 `.sql` 文件,所有表用 `STRICT` + `CHECK` 落地枚举与状态;**SQLite 版本下限 ≥ 3.40**(`STRICT` 表要求 3.37+,`CHECK` 约束增强在 3.40+,`VACUUM INTO` 要求 3.27+,取最高下限);开库时强制校验 `application_id`(写死常量)+ `user_version`(单调递增,代表 schema 版本)+ 重新读 `sqlite_schema` 与内存中的规范逐对象对比,不通过则拒绝打开。
+按 closed set 加载 `.sql` 文件,所有表用 `STRICT` + `CHECK` 落地枚举与状态;**SQLite 版本下限 ≥ 3.40**(`STRICT` 表要求 3.37+,`CHECK` 约束增强在 3.40+,`VACUUM INTO` 要求 3.27+,取最高下限);开库时强制校验 `application_id`(写死常量)+ `user_version`(单调递增,代表 schema 版本)+ 重新读 `sqlite_schema` 与内存中的规范逐对象对比,不通过则拒绝打开。**MVP 实现说明**:驱动用 Node ≥24 内建 `node:sqlite`(同步 DatabaseSync,零原生依赖;与 plan v0.2 §6 所写 better-sqlite3 不同,属已登记偏差 #5);运行时版本检查 `sqlite_version() >= 3.40` 在 `server/db.ts` 开库时强制执行。
 
 **Schema 文件物理形态**:每个表一个 `.sql` 文件,文件名 = 表名;表 + 索引 + 触发器(`audit_log` 的 append-only 守卫)一起定义;`event_seq.sql` 定义全局 seq 分配表,所有业务表 + `audit_log` 的 `seq` 列引用之;启动时按文件名字典序加载,加载顺序由外键依赖隐含确定。
 
@@ -301,6 +309,7 @@ step_runs:      pending → running → (ok | error | skipped | cancelled)
 - ✅ 失败操作**也**写审计(`result='error:...'`)
 - ✅ append-only:SQLite 触发器禁止 `UPDATE` / `DELETE` `audit_log`;业务代码用最小权限数据库用户,无 `audit_log` 的写权限(只能通过审计入口)
 - ✅ 归档是 owner 显式命令(Q7),归档动作自身**也**写一条 `actor=root, action='audit.archive'` 的审计
+- ⚠️ **MVP 豁免(偏差 #6)**:无法归属身份的请求(HTTP 401——token 缺失/无效)不写审计;实现见 `server/routes.ts` 的 `auditedWrite`。理由:无 actor 可记,记 `actor='unknown'` 会被端口扫描类噪音灌爆审计表。v1.x 若引入边界防护需求再复议。
 
 ### §J.2 查询接口
 

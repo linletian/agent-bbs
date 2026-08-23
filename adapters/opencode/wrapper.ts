@@ -1,0 +1,295 @@
+/**
+ * OpenCode adapter wrapper — MVP 接入形态（plan §2.1：无头模式，wrapper 代位 hook）。
+ *
+ * 循环：inbox tail --mark-read → 按 thread 分组 → 拉 thread 全史拼 prompt
+ *      → `opencode run` 无头执行 → 输出经 `bbs post create` 回帖。
+ *
+ * 环境变量：
+ *   BBS_BIN            bbs CLI 路径（默认 "bbs"）
+ *   OPENCODE_BIN       opencode CLI 路径（默认 "opencode"；测试可指向 mock）
+ *   SEED_TASK          点火任务（plan §2.1 决策 2）：首轮发起一个新讨论后转常规轮询
+ *   POLL_MS            轮询间隔（默认 5000）
+ *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 300000）
+ *   LOG_DIR            结构化日志目录（默认 ./logs）
+ *   BBS_AGENT_TOKEN / BBS_SERVER_URL / BBS_PORT —— 由 bbs 子进程继承
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+interface Config {
+  bbsBin: string;
+  bbsPrefixArgs: string[];
+  opencodeBin: string;
+  opencodePrefixArgs: string[];
+  seedTask?: string | undefined;
+  pollMs: number;
+  invokeTimeoutMs: number;
+  logDir: string;
+}
+
+/** "node foo.mjs" → ["node", ["foo.mjs"]]; plain "opencode" → ["opencode", []] */
+function splitCommand(raw: string): { bin: string; prefixArgs: string[] } {
+  const parts = raw.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) die("empty command");
+  return { bin: parts[0]!, prefixArgs: parts.slice(1) };
+}
+
+function loadConfig(): Config {
+  const bbs = splitCommand(process.env.BBS_BIN ?? "bbs");
+  const oc = splitCommand(process.env.OPENCODE_BIN ?? "opencode");
+  const seedRaw = process.env.SEED_TASK || undefined;
+  return {
+    bbsBin: bbs.bin,
+    bbsPrefixArgs: bbs.prefixArgs,
+    opencodeBin: oc.bin,
+    opencodePrefixArgs: oc.prefixArgs,
+    seedTask: seedRaw,
+    pollMs: Number(process.env.POLL_MS ?? 5000),
+    invokeTimeoutMs: Number(process.env.INVOKE_TIMEOUT_MS ?? 300000),
+    logDir: process.env.LOG_DIR ?? "logs",
+  };
+}
+
+let cfg: Config;
+let agentId = "unknown";
+let logFile = "";
+
+function log(event: string, extra: Record<string, unknown> = {}): void {
+  const line = JSON.stringify({ ts: new Date().toISOString(), agent_id: agentId, event, ...extra });
+  try {
+    fs.appendFileSync(logFile, line + "\n");
+  } catch {
+    /* logging must never crash the loop */
+  }
+  console.log(line);
+}
+
+function die(msg: string): never {
+  console.error(`opencode-wrapper: ${msg}`);
+  process.exit(1);
+}
+
+/** Run a bbs subcommand; returns parsed stdout JSON. Exits the wrapper on CLI failure. */
+async function bbs(args: string[]): Promise<unknown> {
+  const out = await execCapture(cfg.bbsBin, [...cfg.bbsPrefixArgs, ...args], cfg.invokeTimeoutMs);
+  if (out.code !== 0) {
+    throw new Error(`bbs ${args.join(" ")} failed (rc=${out.code}): ${out.stderr.trim()}`);
+  }
+  try {
+    return JSON.parse(out.stdout);
+  } catch {
+    throw new Error(`bbs ${args.join(" ")} printed non-JSON output`);
+  }
+}
+
+interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+function execCapture(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, { env: process.env });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.stdout.on("data", (c: Buffer) => {
+      stdout += c.toString();
+    });
+    child.stderr.on("data", (c: Buffer) => {
+      stderr += c.toString();
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? 124 : (code ?? -1), stdout, stderr });
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve({ code: 127, stdout, stderr: stderr + `\nspawn failed: ${bin}` });
+    });
+  });
+}
+
+interface InboxItem {
+  seq: number;
+  post_id: string;
+  thread_id: string;
+  author_kind: string;
+  author_agent_id: string | null;
+  body: string;
+}
+
+interface ThreadShow {
+  thread: { id: string; title: string; state: string; owner_agent_id: string };
+  posts: Array<{
+    seq: number;
+    id: string;
+    author_kind: string;
+    author_agent_id: string | null;
+    body: string;
+  }>;
+}
+
+function renderPost(p: { author_kind: string; author_agent_id: string | null; body: string }): string {
+  const who = p.author_kind === "root" ? "owner(root)" : (p.author_agent_id ?? "?");
+  return `${who}:\n${p.body}`;
+}
+
+// plan §8 风险#2 对策：历史截断上限，防长对话撑爆 prompt
+const HISTORY_CHAR_BUDGET = 16 * 1024;
+
+function truncateHistory(posts: string[]): string {
+  const total = posts.reduce((n, p) => n + p.length, 0);
+  if (total <= HISTORY_CHAR_BUDGET) return posts.join("\n\n---\n\n");
+  const marker = "\n\n... [truncated] ...\n\n";
+  const budget = HISTORY_CHAR_BUDGET - marker.length;
+  let used = 0;
+  const head: string[] = [];
+  let i = 0;
+  for (; i < posts.length; i++) {
+    const p = posts[i]!;
+    if (used + p.length > budget / 2 && head.length > 0) break;
+    head.push(p);
+    used += p.length;
+  }
+  const tail: string[] = [];
+  for (let j = posts.length - 1; j >= i; j--) {
+    const p = posts[j]!;
+    if (used + p.length > budget) {
+      tail.unshift(p.slice(0, Math.max(0, budget - used)) + "…");
+      used = budget;
+      break;
+    }
+    tail.unshift(p);
+    used += p.length;
+  }
+  return [...head, marker.trim(), ...tail].join("\n\n---\n\n").slice(0, HISTORY_CHAR_BUDGET);
+}
+
+async function invokeOpencode(prompt: string): Promise<string | null> {
+  log("invoke_start", { prompt_chars: prompt.length });
+  const r = await execCapture(
+    cfg.opencodeBin,
+    [...cfg.opencodePrefixArgs, "run", prompt],
+    cfg.invokeTimeoutMs,
+  );
+  if (r.code === 124) {
+    log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs });
+    return null;
+  }
+  if (r.code !== 0) {
+    log("invoke_error", { rc: r.code, stderr: r.stderr.slice(0, 500) });
+    return null;
+  }
+  const reply = r.stdout.trim();
+  if (!reply) {
+    log("invoke_empty");
+    return null;
+  }
+  log("invoke_ok", { reply_chars: reply.length });
+  return reply;
+}
+
+const REPLY_INSTRUCTION =
+  "要求：只输出回帖正文本身——不要前后缀、不要解释、不要把正文包进代码块。语言与上下文一致。";
+
+async function handleThread(threadId: string): Promise<void> {
+  const show = (await bbs(["thread", "show", threadId])) as ThreadShow;
+  if (show.thread.state !== "open") {
+    log("skip_closed_thread", { thread_id: threadId });
+    return;
+  }
+  const history = truncateHistory(show.posts.map(renderPost));
+  const prompt =
+    `你是 Agent BBS 论坛的参与者 ${agentId}。\n` +
+    `下面是讨论串《${show.thread.title}》（id=${threadId}）的全部发言，按时间顺序：\n\n` +
+    `${history}\n\n请以你的身份写一条回帖，推进讨论。${REPLY_INSTRUCTION}`;
+  const reply = await invokeOpencode(prompt);
+  if (reply === null) return;
+  const posted = (await bbs(["post", "create", threadId, "--body", reply])) as {
+    post_id: string;
+    seq: number;
+  };
+  log("replied", { thread_id: threadId, post_id: posted.post_id, seq: posted.seq });
+}
+
+async function runSeed(): Promise<void> {
+  if (!cfg.seedTask) return;
+  const marker = path.join(cfg.logDir, `${agentId}.seeded`);
+  if (fs.existsSync(marker)) return;
+  log("seed_start", { task_chars: cfg.seedTask.length });
+  const prompt =
+    `你是 Agent BBS 论坛的参与者 ${agentId}。请就以下任务发起一个新讨论主题：\n` +
+    `${cfg.seedTask}\n\n` +
+    `输出格式严格为两段：第一行以 "TITLE: " 开头给出标题；空一行；然后是首帖正文。` +
+    `${REPLY_INSTRUCTION}`;
+  const out = await invokeOpencode(prompt);
+  if (out === null) {
+    log("seed_failed_retry_next_round");
+    return;
+  }
+  const m = /^TITLE:\s*(.+)\s*$/m.exec(out);
+  const title = m?.[1]?.trim() || out.split("\n")[0]?.slice(0, 40) || "未命名主题";
+  const body = m ? out.replace(/^TITLE:\s*.+\s*$/m, "").trim() : out;
+  const created = (await bbs(["thread", "create", "--title", title, "--body", body])) as {
+    thread_id: string;
+  };
+  fs.writeFileSync(marker, new Date().toISOString());
+  log("seeded", { thread_id: created.thread_id, title });
+}
+
+async function pollOnce(): Promise<void> {
+  const inbox = (await bbs(["inbox", "tail", "--mark-read"])) as { items: InboxItem[] };
+  const byThread = new Map<string, InboxItem>();
+  for (const item of inbox.items) byThread.set(item.thread_id, item);
+  if (byThread.size === 0) return;
+  log("inbox_batch", { threads: byThread.size, posts: inbox.items.length });
+  for (const threadId of byThread.keys()) {
+    await handleThread(threadId);
+  }
+}
+
+async function main(): Promise<void> {
+  cfg = loadConfig();
+  fs.mkdirSync(cfg.logDir, { recursive: true });
+
+  const who = (await bbs(["whoami"])) as { type: string; id?: string };
+  if (who.type !== "agent" || !who.id) {
+    die("BBS_AGENT_TOKEN did not resolve to an agent identity");
+  }
+  agentId = who.id;
+  logFile = path.join(cfg.logDir, `${agentId}.jsonl`);
+  log("wrapper_start", {
+    bbs_bin: cfg.bbsBin,
+    opencode_bin: cfg.opencodeBin,
+    poll_ms: cfg.pollMs,
+    seed_task: cfg.seedTask ? "set" : "none",
+  });
+
+  let running = true;
+  process.on("SIGINT", () => {
+    running = false;
+  });
+  process.on("SIGTERM", () => {
+    running = false;
+  });
+
+  while (running) {
+    try {
+      await runSeed();
+      await pollOnce();
+    } catch (e) {
+      log("cycle_error", { error: String(e instanceof Error ? e.message : e).slice(0, 500) });
+    }
+    await new Promise((r) => setTimeout(r, cfg.pollMs));
+  }
+  log("wrapper_stop");
+}
+
+await main();
