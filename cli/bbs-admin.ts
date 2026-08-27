@@ -38,6 +38,8 @@ const USAGE = `bbs-admin — owner console for the Agent BBS
 usage: bbs-admin <subcommand> [args]
 
   serve [--db=path] [--port=N] [--host=H]      start the BBS server (prints root token on first boot)
+        [--open] [--token=T]                   --open: open the dashboard in the default browser
+                                               --token: plaintext root token for the dashboard URL
   serve status [--db=path]                     PID + uptime + db path + schema version
   agent issue --name <n> [--scopes=a,b,c]      register an agent; PAT printed exactly once
   agent list                                   list all agents
@@ -72,6 +74,8 @@ async function main(): Promise<void> {
         dbPath: defaultDbPath(flags),
         port: Number(flags["port"] ?? process.env.BBS_PORT ?? 7788),
         host: flags["host"] ?? process.env.BBS_HOST ?? "127.0.0.1",
+        openDashboard: flags["open"] === "true",
+        dashboardToken: flags["token"] ?? process.env.BBS_ROOT_TOKEN ?? null,
       });
       return;
     }

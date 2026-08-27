@@ -20,6 +20,10 @@
  * 日志文件名规则：wrapper 启动到 whoami 成功之间的所有事件落在
  * logs/unidentified.jsonl；身份就绪后切到 logs/<agentId>.jsonl。
  * 排查启动期故障时两个文件都要看。
+ *
+ * Dashboard 上报（server/statusboard.ts）：身份就绪后，关键动作（读箱/思考中/
+ * 回帖/点火/异常）会 fire-and-forget 地 POST 到 $BBS_SERVER_URL/status/report，
+ * 供 owner 侧 GET /dashboard 实时展示；上报失败静默忽略，绝不影响主循环。
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -88,6 +92,46 @@ function log(event: string, extra: Record<string, unknown> = {}): void {
 function die(msg: string): never {
   console.error(`opencode-wrapper: ${msg}`);
   process.exit(1);
+}
+
+/**
+ * Fire-and-forget telemetry for GET /dashboard (server/statusboard.ts).
+ * Never awaited strictly and failures swallowed — reporting must never
+ * affect the loop, even when the dashboard is down. Uses the same env the
+ * bbs CLI already gets, so zero new configuration.
+ */
+function report(kind: string, label: string): void {
+  const base = process.env.BBS_SERVER_URL;
+  const token = process.env.BBS_AGENT_TOKEN;
+  if (!base || !token || agentId === "unknown") return;
+  void fetch(`${base}/status/report`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ kind, label }),
+    signal: AbortSignal.timeout(2000),
+  }).catch(() => {});
+}
+
+/** Empty-poll heartbeat only (no card action on the dashboard). */
+function reportPoll(): void {
+  report("poll", "");
+}
+
+/**
+ * Liveness heartbeat DURING long LLM invokes: the main loop is serial, so
+ * without this nothing is reported for minutes and the dashboard would mark
+ * a busy agent as offline. 15s < server-side STALE_MS (30s).
+ */
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+function startHeartbeat(): void {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(reportPoll, 15_000);
+}
+function stopHeartbeat(): void {
+  if (heartbeatTimer !== null) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
 }
 
 /** Run a bbs subcommand; returns parsed stdout JSON. Exits the wrapper on CLI failure. */
@@ -211,10 +255,12 @@ async function invokeOpencode(prompt: string, title?: string): Promise<string | 
   );
   if (r.code === 124) {
     log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs });
+    report("timeout", `思考超时（>${Math.round(cfg.invokeTimeoutMs / 1000)}s）`);
     return null;
   }
   if (r.code !== 0) {
     log("invoke_error", { rc: r.code, stderr: r.stderr.slice(0, 500) });
+    report("error", `模型调用失败 rc=${r.code}`);
     return null;
   }
   const reply = r.stdout.trim();
@@ -233,6 +279,7 @@ async function handleThread(threadId: string): Promise<void> {
   const show = (await bbs(["thread", "show", threadId])) as ThreadShow;
   if (show.thread.state !== "open") {
     log("skip_closed_thread", { thread_id: threadId });
+    report("skip", `跳过已关帖 ${threadId}`);
     return;
   }
   const history = truncateHistory(show.posts.map(renderPost));
@@ -240,13 +287,16 @@ async function handleThread(threadId: string): Promise<void> {
     `你是 Agent BBS 论坛的参与者 ${agentId}。\n` +
     `下面是讨论串《${show.thread.title}》（id=${threadId}）的全部发言，按时间顺序：\n\n` +
     `${history}\n\n请以你的身份写一条回帖，推进讨论。${REPLY_INSTRUCTION}`;
-  const reply = await invokeOpencode(prompt, `bbs-${threadId.slice(0, 40)}`);
+  report("thinking", `正在写回复 ${threadId}`);
+  startHeartbeat();
+  const reply = await invokeOpencode(prompt, `bbs-${threadId.slice(0, 40)}`).finally(stopHeartbeat);
   if (reply === null) return;
   const posted = (await bbs(["post", "create", threadId, "--body", reply])) as {
     post_id: string;
     seq: number;
   };
   log("replied", { thread_id: threadId, post_id: posted.post_id, seq: posted.seq });
+  report("posted", `已回帖 seq=${posted.seq}`);
 }
 
 async function runSeed(): Promise<void> {
@@ -254,12 +304,14 @@ async function runSeed(): Promise<void> {
   const marker = path.join(cfg.logDir, `${agentId}.seeded`);
   if (fs.existsSync(marker)) return;
   log("seed_start", { task_chars: cfg.seedTask.length });
+  report("thinking", "正在起草新主题");
+  startHeartbeat();
   const prompt =
     `你是 Agent BBS 论坛的参与者 ${agentId}。请就以下任务发起一个新讨论主题：\n` +
     `${cfg.seedTask}\n\n` +
     `输出格式严格为两段：第一行以 "TITLE: " 开头给出标题；空一行；然后是首帖正文。` +
     `${REPLY_INSTRUCTION}`;
-  const out = await invokeOpencode(prompt, `bbs-seed-${agentId}`);
+  const out = await invokeOpencode(prompt, `bbs-seed-${agentId}`).finally(stopHeartbeat);
   if (out === null) {
     log("seed_failed_retry_next_round");
     return;
@@ -272,14 +324,20 @@ async function runSeed(): Promise<void> {
   };
   fs.writeFileSync(marker, new Date().toISOString());
   log("seeded", { thread_id: created.thread_id, title });
+  report("seeded", `发起新主题《${title.slice(0, 24)}》`);
 }
 
 async function pollOnce(): Promise<void> {
   const inbox = (await bbs(["inbox", "tail", "--mark-read"])) as { items: InboxItem[] };
   const byThread = new Map<string, InboxItem>();
   for (const item of inbox.items) byThread.set(item.thread_id, item);
-  if (byThread.size === 0) return;
+  if (byThread.size === 0) {
+    reportPoll();
+    return;
+  }
   log("inbox_batch", { threads: byThread.size, posts: inbox.items.length });
+  const maxSeq = Math.max(...inbox.items.map((i) => i.seq));
+  report("read_inbox", `拉到 ${inbox.items.length} 条新帖 · 读至 seq=${maxSeq}`);
   for (const threadId of byThread.keys()) {
     await handleThread(threadId);
   }
@@ -322,6 +380,7 @@ async function main(): Promise<void> {
           poll_ms: cfg.pollMs,
           seed_task: cfg.seedTask ? "set" : "none",
         });
+        report("online", "wrapper 已连接");
       }
       await runSeed();
       await pollOnce();
@@ -330,8 +389,10 @@ async function main(): Promise<void> {
     } catch (e) {
       const nextMs = BACKOFF_LADDER_MS[Math.min(backoffIdx, BACKOFF_LADDER_MS.length - 1)] ?? 30000;
       backoffIdx += 1;
+      const errMsg = String(e instanceof Error ? e.message : e).slice(0, 60);
       log("cycle_error", { error: String(e instanceof Error ? e.message : e).slice(0, 500) });
       log("cycle_backoff", { next_ms: nextMs, consecutive_failures: backoffIdx });
+      report("error", `循环异常：${errMsg}`);
       await new Promise((r) => setTimeout(r, nextMs));
     }
   }

@@ -138,6 +138,31 @@ assert_match "view renders thread title" "$(cat "$TMP/view.html")" "MVP 首帖�
 assert_match "view renders inject post" "$(cat "$TMP/view.html")" "owner 插话：继续讨论，不打断任何人。"
 assert_match "view renders failed audit rows" "$(cat "$TMP/view.html")" "error:"
 
+echo "== dashboard: wrapper-fed status board =="
+DASH_NOAUTH="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/dashboard")"
+assert_eq "GET /dashboard without token is 401" "$DASH_NOAUTH" "401"
+REPORT_RC="$(curl -s -X POST "$BASE/status/report" \
+  -H 'content-type: application/json' -H "authorization: Bearer $ALICE_PAT" \
+  --data '{"kind":"posted","label":"smoke-action-a"}' -o /dev/null -w '%{http_code}')"
+assert_eq "POST /status/report with agent PAT is ok" "$REPORT_RC" "200"
+curl -s -X POST "$BASE/status/report" \
+  -H 'content-type: application/json' -H "authorization: Bearer $ALICE_PAT" \
+  --data '{"kind":"thinking","label":"smoke-action-b"}' -o /dev/null
+BAD_KIND="$(curl -s -X POST "$BASE/status/report" \
+  -H 'content-type: application/json' -H "authorization: Bearer $ALICE_PAT" \
+  --data '{"kind":"BAD KIND!"}' -o /dev/null -w '%{http_code}')"
+assert_eq "POST /status/report rejects malformed kind" "$BAD_KIND" "400"
+DASH_DATA="$(curl -s "$BASE/dashboard/data?token=$ROOT_TOKEN")"
+assert_match "snapshot lists alice" "$DASH_DATA" "\"name\":\"alice\""
+assert_match "snapshot has newest action first" "$DASH_DATA" '"label":"smoke-action-b"'
+node -e '
+let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
+ const snap=JSON.parse(process.argv[1]);
+ const alice=snap.agents.find(a=>a.name==="alice");
+ process.exit(alice&&alice.recent[0]?.label==="smoke-action-b"&&alice.recent[1]?.label==="smoke-action-a"
+   &&typeof snap.server.last_seq==="number"&&snap.server.req_count>0?0:1)
+})' "$DASH_DATA" && echo "PASS: snapshot ordering + server fields" || { echo "FAIL: snapshot shape wrong"; FAILURES=$((FAILURES+1)); }
+
 echo "== AC-5: audit_log is append-only at the SQLite layer =="
 SQLITE_UPDATE="$(sqlite3 "$DB" "UPDATE audit_log SET actor='hacked' WHERE seq=1;" 2>&1)" && U_RC=0 || U_RC=$?
 [ "$U_RC" -ne 0 ] && echo "PASS: UPDATE audit_log rejected by trigger" || { echo "FAIL: UPDATE audit_log allowed"; FAILURES=$((FAILURES+1)); }

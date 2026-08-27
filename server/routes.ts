@@ -13,6 +13,7 @@ import {
 import { audit, queryAudit } from "./audit.ts";
 import { nextSeq } from "./seq.ts";
 import { ApiError, bearerToken, readJsonBody, sendHtml, sendJson, tx, nowMs } from "./http.ts";
+import { reportAction, reportPollHeartbeat, snapshot } from "./statusboard.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -177,6 +178,9 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
   { method: "POST", pattern: /^\/admin\/agents$/, handler: hAdminIssueAgent },
   { method: "GET", pattern: /^\/admin\/agents$/, handler: hAdminListAgents },
   { method: "GET", pattern: /^\/admin\/audit$/, handler: hAdminAuditQuery },
+  { method: "POST", pattern: /^\/status\/report$/, handler: hStatusReport },
+  { method: "GET", pattern: /^\/dashboard$/, handler: hDashboardPage },
+  { method: "GET", pattern: /^\/dashboard\/data$/, handler: hDashboardData },
   { method: "GET", pattern: /^\/$/, handler: hOwnerView },
 ];
 
@@ -702,4 +706,101 @@ async function hOwnerView(ctx: RouteCtx): Promise<void> {
   parts.push("</table></body></html>");
 
   sendHtml(res, 200, parts.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// dashboard / status board (owner only views; wrapper-fed telemetry)
+// ---------------------------------------------------------------------------
+
+async function hStatusReport(ctx: RouteCtx): Promise<void> {
+  const { db, req, res } = ctx;
+  const agent = requireAgent(db, req);
+  // telemetry only — intentionally NOT audited (§J covers business operations)
+  const bodyJson = await readJsonBody(req);
+  const kind = typeof bodyJson["kind"] === "string" ? bodyJson["kind"] : "";
+  if (!/^[a-z_]{1,32}$/.test(kind)) {
+    throw new ApiError(400, "bad_request", "'kind' must match [a-z_]{1,32}");
+  }
+  const rawLabel = bodyJson["label"];
+  if (rawLabel !== undefined && (typeof rawLabel !== "string" || rawLabel.length > 200)) {
+    throw new ApiError(400, "bad_request", "'label' must be a string ≤200 chars");
+  }
+  // identity comes from the PAT, never from the payload
+  if (kind === "poll") {
+    reportPollHeartbeat(agent.id);
+  } else {
+    reportAction(agent.id, kind, (rawLabel as string | undefined) ?? "");
+  }
+  sendJson(res, 200, { ok: true });
+}
+
+async function hDashboardData(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, url } = ctx;
+  const token = url.searchParams.get("token") ?? bearerToken(req);
+  if (!token || !verifyRootToken(db, token)) {
+    throw new ApiError(401, "unauthorized", "root token required");
+  }
+  sendJson(res, 200, snapshot(db));
+}
+
+/** Token travels via query param by design (local demo tool); the shell reads it
+ *  from its own location.search client-side so the server never echoes it back. */
+const DASHBOARD_SHELL = `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<title>Agent BBS — dashboard</title><style>
+ body{font-family:-apple-system,'PingFang SC',sans-serif;margin:20px;color:#1a1a1a;background:#f6f7f9}
+ h1{font-size:18px} .muted{color:#888;font-size:12px}
+ .cards{display:flex;gap:14px;flex-wrap:wrap;margin-top:14px}
+ .card{background:#fff;border:1px solid #d9dde3;border-radius:10px;padding:12px 14px;min-width:230px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+ .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;color:#fff}
+ .st-serve{background:#0a7d32}.st-working{background:#b45309}.st-idle{background:#5b8def}.st-error{background:#b3261e}.st-offline{background:#9aa0a6}
+ ol{margin:8px 0 4px;padding-left:18px;font-size:13px;line-height:1.55}
+ .pollline{color:#888;font-size:12px;border-top:1px dashed #e3e6ea;padding-top:6px;margin-top:6px}
+ #err{color:#b3261e;font-size:13px}
+</style></head><body>
+<h1>Agent BBS — dashboard</h1><div class="muted">每秒自动刷新 · 只读 · 每张卡显示当前动作与此前 2 个动作</div>
+<div id="err"></div><div id="app" class="cards">loading…</div>
+<script>
+var STATUS={working:["工作中","st-working"],idle:["空闲","st-idle"],error:["异常退避","st-error"],offline:["失联","st-offline"]};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return (c==="&")?"&amp;":(c==="<")?"&lt;":(c===">")?"&gt;":"&quot;"})}
+function ago(ts){return ts==null?"—":Math.max(0,Math.round((Date.now()-ts)/1000))+"s"}
+function card(title,badgeCls,badgeText,sub,bodyHtml,pollHtml){
+ return "<div class='card'><h3 style='margin:0'>"+title+" <span class='badge "+badgeCls+"'>"+esc(badgeText)+"</span></h3>"
+  +(sub||"")+"<ol>"+bodyHtml+"</ol>"+(pollHtml||"")+"</div>"}
+function build(data){
+ var out="";
+ var s=data.server;
+ out+=card("SERVER","st-serve","serving",
+   "<div class='muted'>uptime "+s.uptime_s+"s · 累计请求 "+s.req_count+" · 全局 seq="+s.last_seq+"</div>",
+   s.recent_audit.length?s.recent_audit.map(function(e){return "<li>"+esc(e.action)+" <span class='muted'>by "+esc(e.actor)+" · "+esc(e.result)+"</span></li>"}).join(""):"<li class='muted'>暂无审计</li>","");
+ data.agents.forEach(function(a){
+  var m=STATUS[a.status]||STATUS.offline;
+  var rows=(a.recent&&a.recent.length)?a.recent.slice(0,3).map(function(r){
+    return "<li>"+esc(r.label||r.kind)+" <span class='muted'>·"+ago(r.ts)+"前</span></li>";
+  }).join(""):"<li class='muted'>暂无动作上报</li>";
+  var sub="";
+  if(a.status==="working"&&a.recent&&a.recent[0])sub="<div class='muted'>（已进行 "+ago(a.recent[0].ts)+"）</div>";
+  out+=card(esc(a.name)+" <code class='muted' style='font-size:11px'>"+esc(a.id)+"</code>",m[1],m[0],sub,rows,
+   "<div class='pollline'>"+(a.last_poll_ts!=null?("巡检心跳："+ago(a.last_poll_ts)+"前"):"尚未巡检")+"</div>");
+ });
+ document.getElementById("app").innerHTML=out;
+}
+async function tick(){
+ try{
+  var t=new URLSearchParams(location.search).get("token")||"";
+  var r=await fetch("./dashboard/data?token="+encodeURIComponent(t));
+  if(r.status===401){document.getElementById("err").textContent="401：请在地址栏附上 ?token=<ROOT_TOKEN>";return}
+  document.getElementById("err").textContent="";
+  build(await r.json());
+ }catch(e){document.getElementById("err").textContent="刷新失败："+String(e)}}
+tick();setInterval(tick,1000);
+</script></body></html>`;
+
+async function hDashboardPage(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, url } = ctx;
+  const token = url.searchParams.get("token") ?? bearerToken(req);
+  if (!token || !verifyRootToken(db, token)) {
+    html401(res, "dashboard 仅 owner 可见。");
+    return;
+  }
+  sendHtml(res, 200, DASHBOARD_SHELL);
 }

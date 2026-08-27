@@ -2,14 +2,21 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
+import { spawn } from "node:child_process";
 import { openDatabase } from "./db.ts";
 import { bootstrapOwner } from "./auth.ts";
 import { routeRequest } from "./routes.ts";
+import { noteRequest } from "./statusboard.ts";
 
 export interface ServeOptions {
   dbPath: string;
   port: number;
   host: string;
+  /** --open: launch the system browser on the dashboard URL once listening */
+  openDashboard?: boolean;
+  /** plaintext root token supplied by the caller (--token / BBS_ROOT_TOKEN);
+   *  only used to compose the dashboard URL, never persisted or logged elsewhere */
+  dashboardToken?: string | null;
 }
 
 export function pidFilePath(dbPath: string): string {
@@ -42,6 +49,7 @@ export async function serve(opts: ServeOptions): Promise<void> {
   const server = http.createServer((req, res) => {
     const started = Date.now();
     res.on("finish", () => {
+      noteRequest();
       console.log(
         `ts=${new Date().toISOString()} method=${req.method} path=${req.url} ` +
           `status=${res.statusCode} ms=${Date.now() - started}`,
@@ -68,4 +76,27 @@ export async function serve(opts: ServeOptions): Promise<void> {
   console.log(
     `ts=${new Date().toISOString()} msg="bbs serving" url=http://${opts.host}:${opts.port} db=${path.resolve(opts.dbPath)}`,
   );
+
+  // Dashboard URL. The plaintext token is only ever composed into this URL when
+  // this process actually holds it (first-boot generation, --token or
+  // BBS_ROOT_TOKEN). On later boots without it we cannot conjure the token —
+  // the hash-only store wins — so surface a fill-in template instead.
+  const dashboardToken = rootToken ?? opts.dashboardToken ?? null;
+  const dashboardUrl =
+    `http://${opts.host}:${opts.port}/dashboard` +
+    (dashboardToken ? `?token=${dashboardToken}` : "?token=<ROOT_TOKEN>");
+  console.log(
+    `ts=${new Date().toISOString()} msg="dashboard available" url=${dashboardUrl}` +
+      (dashboardToken ? "" : ` hint="re-run with --token=$BBS_ROOT_TOKEN to embed the token"`),
+  );
+  if (opts.openDashboard) {
+    try {
+      // zero-dep best-effort opener; failures must never disturb serve
+      const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+      const args = process.platform === "win32" ? ["/c", "start", "", dashboardUrl] : [dashboardUrl];
+      spawn(cmd, args, { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    } catch {
+      /* ignore */
+    }
+  }
 }
