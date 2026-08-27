@@ -9,3 +9,6 @@
 .reviews/
 
 node_modules/
+
+# ZCode agent session workspace — ephemeral runtime artifacts.
+.zcode/
