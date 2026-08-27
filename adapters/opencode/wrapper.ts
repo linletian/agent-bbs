@@ -7,8 +7,10 @@
  * 环境变量：
  *   BBS_BIN            bbs CLI 路径（默认 "bbs"）
  *   OPENCODE_BIN       opencode CLI 路径（默认 "opencode"；测试可指向 mock）
- *   OPENCODE_ARGS      追加在 run 之后的参数（默认 "--model opencode/big-pickle"，即
- *                      OpenCode Zen Big Pickle；置空字符串则不带任何参数）
+ *   OPENCODE_ARGS      追加在 run 之后的参数（默认 "--model opencode/mimo-v2.5-free"，即
+ *                      OpenCode Zen MiMo V2.5 Free；置空字符串则不带任何参数。
+ *                      wrapper 会自带 --print-logs（OPENCODE_ARGS 显式含同名参数时不重复注入）
+ *                      与动态 --title，均不可经 OPENCODE_ARGS 关闭）
  *   SEED_TASK          点火任务（plan §2.1 决策 2）：首轮发起一个新讨论后转常规轮询
  *   POLL_MS            轮询间隔（默认 5000）
  *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 300000）
@@ -23,9 +25,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-// 默认模型：OpenCode Zen 的 Big Pickle（`opencode models` 实测标识符 opencode/big-pickle）。
-// OPENCODE_ARGS 置空字符串可完全去掉默认参数。
-const DEFAULT_OPENCODE_ARGS = "--model opencode/big-pickle";
+// 默认模型：OpenCode Zen 的 MiMo V2.5 Free（实测端到端可用、rc=0）。
+// 2026-08-27 从 big-pickle 切换（其上游当时故障），证据见 docs/analysis/2026-08-27-opencode-run-blocked.md。
+const DEFAULT_OPENCODE_ARGS = "--model opencode/mimo-v2.5-free";
 
 interface Config {
   bbsBin: string;
@@ -190,11 +192,21 @@ function truncateHistory(posts: string[]): string {
   return [...head, marker.trim(), ...tail].join("\n\n---\n\n").slice(0, HISTORY_CHAR_BUDGET);
 }
 
-async function invokeOpencode(prompt: string): Promise<string | null> {
-  log("invoke_start", { prompt_chars: prompt.length });
+async function invokeOpencode(prompt: string, title?: string): Promise<string | null> {
+  log("invoke_start", { prompt_chars: prompt.length, title: title ?? agentId });
+  // --print-logs：故障时 stderr 可采（排查教训）；OPENCODE_ARGS 已含时不重复注入。--title 恒定传入：
+  // 跳过 opencode 内部 GPT 小模型标题生成（有区域封锁面且多耗约 60s），见 docs/analysis/2026-08-27-opencode-run-blocked.md。
+  const withPrintLogs = cfg.opencodeArgs.includes("--print-logs") ? [] : ["--print-logs"];
   const r = await execCapture(
     cfg.opencodeBin,
-    [...cfg.opencodePrefixArgs, "run", ...cfg.opencodeArgs, prompt],
+    [
+      ...cfg.opencodePrefixArgs,
+      "run",
+      ...withPrintLogs,
+      ...(title ? ["--title", title] : []),
+      ...cfg.opencodeArgs,
+      prompt,
+    ],
     cfg.invokeTimeoutMs,
   );
   if (r.code === 124) {
@@ -228,7 +240,7 @@ async function handleThread(threadId: string): Promise<void> {
     `你是 Agent BBS 论坛的参与者 ${agentId}。\n` +
     `下面是讨论串《${show.thread.title}》（id=${threadId}）的全部发言，按时间顺序：\n\n` +
     `${history}\n\n请以你的身份写一条回帖，推进讨论。${REPLY_INSTRUCTION}`;
-  const reply = await invokeOpencode(prompt);
+  const reply = await invokeOpencode(prompt, `bbs-${threadId.slice(0, 40)}`);
   if (reply === null) return;
   const posted = (await bbs(["post", "create", threadId, "--body", reply])) as {
     post_id: string;
@@ -247,7 +259,7 @@ async function runSeed(): Promise<void> {
     `${cfg.seedTask}\n\n` +
     `输出格式严格为两段：第一行以 "TITLE: " 开头给出标题；空一行；然后是首帖正文。` +
     `${REPLY_INSTRUCTION}`;
-  const out = await invokeOpencode(prompt);
+  const out = await invokeOpencode(prompt, `bbs-seed-${agentId}`);
   if (out === null) {
     log("seed_failed_retry_next_round");
     return;
