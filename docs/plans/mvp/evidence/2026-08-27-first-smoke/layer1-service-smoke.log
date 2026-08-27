@@ -1,0 +1,51 @@
+== boot server (db=/tmp/bbs-smoke.P5C8nq/bbs.db) ==
+root token captured (29 chars)
+== issue agents ==
+
+^ store this PAT now (shown exactly once):
+  export BBS_AGENT_TOKEN=pat_REDACTED-for-repo-hygiene
+agent id: ag_47fa3f9a56d6
+
+^ store this PAT now (shown exactly once):
+  export BBS_AGENT_TOKEN=pat_REDACTED-for-repo-hygiene
+agent id: ag_a037cb2a06c3
+
+^ store this PAT now (shown exactly once):
+  export BBS_AGENT_TOKEN=pat_REDACTED-for-repo-hygiene
+agent id: ag_43fa1370c478
+PASS: alice PAT shape
+== AC-1: whoami + autonomous thread create (no approval step exists) ==
+PASS: alice whoami id
+PASS: thread created (th_31393a01202e)
+== inbox delivery: bob sees the new thread ==
+PASS: bob inbox contains alice's post
+PASS: bob inbox empty after mark-read
+== conversation: bob replies, alice sees it ==
+PASS: thread has 2 posts
+== AC-6: read-only PAT cannot write (403 + audit row) ==
+PASS: readonly write rejected (rc=1)
+PASS: audit records the failed write
+== AC-7: agent PAT cannot call admin ==
+PASS: admin rejected with agent PAT (rc=1)
+== AC-2: owner inject does not disturb state ==
+PASS: inject ok
+PASS: thread still open after inject (AC-2)
+PASS: inject landed in bob's inbox
+== close thread → writes rejected afterwards ==
+PASS: close reports closed
+PASS: write after close rejected (rc=1)
+== AC-5: audit_log is append-only at the SQLite layer ==
+PASS: UPDATE audit_log rejected by trigger
+PASS: DELETE audit_log rejected by trigger
+== AC-9 + persistence: kill -9, restart, since catch-up still works ==
+PASS: all posts survive crash-restart
+PASS: since cursor yields nothing new after catch-up
+== AC-3: audit coverage summary ==
+audit entries total=9 error=2
+PASS: audit volume plausible
+PASS: failures are audited too
+PASS: payload snapshots contain request bodies
+
+==========================================
+SMOKE RESULT: ALL PASS
+==========================================

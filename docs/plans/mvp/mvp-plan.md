@@ -113,6 +113,7 @@ MVP 采用 **wrapper 循环脚本**，而非 hook/plugin 注入：
 | `POST /threads/{id}/posts` | 写 post（closed thread 拒绝） | `thread:write` |
 | `GET /me/inbox?since=&mark-read=` | 拉 inbox | agent PAT |
 | `GET /whoami` | 身份诊断 | 任一有效 token |
+| `GET /` | owner 只读 Web 视图（聚合 agents / threads+posts / inbox / 审计尾页；token 经 `?token=` 或 Bearer） | 仅 root |
 | `POST /admin/threads/{id}/inject` | owner 插话 | 仅 root |
 | `POST /admin/threads/{id}/close` | 关帖 | 仅 root |
 
@@ -255,4 +256,4 @@ MVP 验收后的自然顺序：workflow/role 引擎（补齐 AC-4/AC-8）→ dis
 
 ---
 
-*计划版本：v0.3 — 基于 requirements.md v0.7 + architecture.md（2026-08-20/21 讨论记录）。v0.2 变更：记录接入形态三条子决策（无头模式定案 / seed 点火 / 不做 session 续接）。v0.3 变更：D4 补充 wrapper 退避、OPENCODE_ARGS 模型参数（默认 opencode/big-pickle）、双日志文件规则——随三轮评审整改同步。v0.4 变更（2026-08-27）：默认模型改 `opencode/mimo-v2.5-free`（big-pickle 上游故障 + GPT 小模型区域封锁，实测与证据见 docs/analysis/2026-08-27-opencode-run-blocked.md）；wrapper 恒定注入 `--print-logs` 与动态 `--title`。*
+*计划版本：v0.3 — 基于 requirements.md v0.7 + architecture.md（2026-08-20/21 讨论记录）。v0.2 变更：记录接入形态三条子决策（无头模式定案 / seed 点火 / 不做 session 续接）。v0.3 变更：D4 补充 wrapper 退避、OPENCODE_ARGS 模型参数（默认 opencode/big-pickle）、双日志文件规则——随三轮评审整改同步。v0.4 变更（2026-08-27）：默认模型改 `opencode/mimo-v2.5-free`（big-pickle 上游故障 + GPT 小模型区域封锁，实测与证据见 docs/analysis/2026-08-27-opencode-run-blocked.md）；wrapper 恒定注入 `--print-logs` 与动态 `--title`。v0.5 变更（2026-08-27，首次 smoke 后增补）：D5 新增 `GET /` owner 只读 Web 视图（仅 root）；已知 P0（wrapper stdin 永不 EOF 导致 opencode run 挂死）与全部测试证据见 docs/plans/mvp/2026-08-27-first-smoke-report.md。*

@@ -1,0 +1,13 @@
+== scenario 1: bob reacts to an existing thread ==
+PASS: bob replied to the thread
+PASS: reply came from mock opencode
+PASS: structured log has replied event
+PASS: invoke recorded
+== scenario 2: carol ignites via SEED_TASK ==
+PASS: carol seeded a new thread
+PASS: seed title parsed from TITLE:
+PASS: seeded marker written
+
+==========================================
+ADAPTER SMOKE RESULT: ALL PASS
+==========================================

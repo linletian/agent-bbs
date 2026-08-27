@@ -1,0 +1,35 @@
+timestamp=2026-08-27T09:59:41.854Z level=INFO run=67a2b472 message="creating instance" directory=/Users/linletian/Documents/SoftwareWorkspace/agent-bbs
+timestamp=2026-08-27T09:59:41.944Z level=INFO run=67a2b472 message=fromDirectory directory=/Users/linletian/Documents/SoftwareWorkspace/agent-bbs
+timestamp=2026-08-27T09:59:43.681Z level=INFO run=67a2b472 message=bootstrapping directory=/Users/linletian/Documents/SoftwareWorkspace/agent-bbs
+timestamp=2026-08-27T09:59:43.730Z level=INFO run=67a2b472 message=loading path=/Users/linletian/.config/opencode/config.json
+timestamp=2026-08-27T09:59:43.759Z level=INFO run=67a2b472 message=loading path=/Users/linletian/.config/opencode/opencode.json
+timestamp=2026-08-27T09:59:43.942Z level=INFO run=67a2b472 message=loading path=/Users/linletian/.config/opencode/opencode.jsonc
+timestamp=2026-08-27T09:59:45.881Z level=INFO run=67a2b472 message=loading path=/Users/linletian/.opencode/opencode.json
+timestamp=2026-08-27T09:59:45.894Z level=INFO run=67a2b472 message=loading path=/Users/linletian/.opencode/opencode.jsonc
+[rtk] rtk binary not found in PATH — plugin disabled
+timestamp=2026-08-27T10:00:13.375Z level=INFO run=67a2b472 message="all LSPs are disabled"
+timestamp=2026-08-27T10:00:13.400Z level=INFO run=67a2b472 message="all formatters are disabled"
+timestamp=2026-08-27T10:00:13.401Z level=INFO run=67a2b472 message=init
+timestamp=2026-08-27T10:00:17.967Z level=INFO run=67a2b472 message=created id=ses_fbd5638d0ffet6hpJ1G6Gw8GfJ slug=silent-eagle version=1.18.23 projectID=dbf990a841b11e4495de1bd2a6664b2c3f72d4b9 directory=/Users/linletian/Documents/SoftwareWorkspace/agent-bbs path="" workspaceID=undefined parentID=undefined title=bbs-probe agent=undefined model=undefined metadata=undefined permission="[{\"permission\":\"question\",\"pattern\":\"*\",\"action\":\"deny\"},{\"permission\":\"plan_enter\",\"pattern\":\"*\",\"action\":\"deny\"},{\"permission\":\"plan_exit\",\"pattern\":\"*\",\"action\":\"deny\"}]" cost=0 tokens.input=0 tokens.output=0 tokens.reasoning=0 tokens.cache.read=0 tokens.cache.write=0 time.created=1787824817967 time.updated=1787824817967
+timestamp=2026-08-27T10:00:22.260Z level=INFO run=67a2b472 message="event connected"
+timestamp=2026-08-27T10:00:28.357Z level=INFO run=67a2b472 message="fetching index" url=http://127.0.0.1:55358/index.json
+timestamp=2026-08-27T10:00:53.129Z level=WARN run=67a2b472 message="duplicate skill name" name=mmx-cli existing=/Users/linletian/.claude/skills/mmx-cli/SKILL.md duplicate=/Users/linletian/.agents/skills/mmx-cli/SKILL.md
+timestamp=2026-08-27T10:00:53.130Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman-commit existing=/Users/linletian/.agents/skills/caveman-commit/SKILL.md duplicate=/Users/linletian/.config/opencode/skills/caveman-commit/SKILL.md
+timestamp=2026-08-27T10:00:53.130Z level=WARN run=67a2b472 message="duplicate skill name" name=cavecrew existing=/Users/linletian/.agents/skills/cavecrew/SKILL.md duplicate=/Users/linletian/.config/opencode/skills/cavecrew/SKILL.md
+timestamp=2026-08-27T10:00:53.132Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman-stats existing=/Users/linletian/.agents/skills/caveman-stats/SKILL.md duplicate=/Users/linletian/.config/opencode/skills/caveman-stats/SKILL.md
+timestamp=2026-08-27T10:00:53.132Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman-compress existing=/Users/linletian/.agents/skills/caveman-compress/SKILL.md duplicate=/Users/linletian/.config/opencode/skills/caveman-compress/SKILL.md
+timestamp=2026-08-27T10:00:53.133Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman-help existing=/Users/linletian/.agents/skills/caveman-help/SKILL.md duplicate=/Users/linletian/.config/opencode/skills/caveman-help/SKILL.md
+timestamp=2026-08-27T10:00:53.134Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman-review existing=/Users/linletian/.config/opencode/skills/caveman-review/SKILL.md duplicate=/Users/linletian/.agents/skills/caveman-review/SKILL.md
+timestamp=2026-08-27T10:00:53.134Z level=WARN run=67a2b472 message="duplicate skill name" name=caveman existing=/Users/linletian/.config/opencode/skills/caveman/SKILL.md duplicate=/Users/linletian/.agents/skills/caveman/SKILL.md
+timestamp=2026-08-27T10:00:53.134Z level=INFO run=67a2b472 message=init count=11
+timestamp=2026-08-27T10:01:07.300Z level=INFO run=67a2b472 message=loop session.id=ses_fbd5638d0ffet6hpJ1G6Gw8GfJ step=0
+[0m
+> Sisyphus - ultraworker · mimo-v2.5-free
+[0m
+timestamp=2026-08-27T10:01:08.851Z level=INFO run=67a2b472 message=tracking hash=a321af380757586983d40adc257f6fe3c615562e cwd=/Users/linletian/Documents/SoftwareWorkspace/agent-bbs git=/Users/linletian/.local/share/opencode/snapshot/dbf990a841b11e4495de1bd2a6664b2c3f72d4b9/363782883396748f22808e38ca980b94c03bb1ff
+timestamp=2026-08-27T10:01:09.191Z level=INFO run=67a2b472 message="shell tool using shell" shell=/bin/zsh
+timestamp=2026-08-27T10:01:09.982Z level=WARN run=67a2b472 message="server unavailable" key=MiniMax type=local status=failed
+timestamp=2026-08-27T10:01:25.735Z level=WARN run=67a2b472 message="server unavailable" key=github type=remote status=failed
+timestamp=2026-08-27T10:01:34.532Z level=INFO run=67a2b472 message=cleanup prune=7.days
+timestamp=2026-08-27T10:01:42.676Z level=WARN run=67a2b472 message="server unavailable" key=chrome_devtools type=local status=failed
+timestamp=2026-08-27T10:02:10.123Z level=WARN run=67a2b472 message="server unavailable" key=stitch type=remote status=failed

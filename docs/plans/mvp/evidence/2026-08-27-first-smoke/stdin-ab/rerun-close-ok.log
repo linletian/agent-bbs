@@ -1,0 +1,2 @@
+MODE=close rc=0 dur=173s stdout="ok\n"
+close exit_rc=0

@@ -1,0 +1,2 @@
+MODE=open TIMEOUT@200s
+open exit_rc=124

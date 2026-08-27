@@ -1,0 +1,20 @@
+{"ts":"2026-08-27T10:09:17.613Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:17.616Z","agent_id":"unknown","event":"cycle_backoff","next_ms":1000,"consecutive_failures":1}
+{"ts":"2026-08-27T10:09:17.632Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:17.636Z","agent_id":"unknown","event":"cycle_backoff","next_ms":1000,"consecutive_failures":1}
+{"ts":"2026-08-27T10:09:18.634Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:18.635Z","agent_id":"unknown","event":"cycle_backoff","next_ms":2000,"consecutive_failures":2}
+{"ts":"2026-08-27T10:09:18.656Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:18.658Z","agent_id":"unknown","event":"cycle_backoff","next_ms":2000,"consecutive_failures":2}
+{"ts":"2026-08-27T10:09:20.693Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:20.693Z","agent_id":"unknown","event":"cycle_backoff","next_ms":4000,"consecutive_failures":3}
+{"ts":"2026-08-27T10:09:20.693Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:20.694Z","agent_id":"unknown","event":"cycle_backoff","next_ms":4000,"consecutive_failures":3}
+{"ts":"2026-08-27T10:09:24.717Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:24.717Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:24.717Z","agent_id":"unknown","event":"cycle_backoff","next_ms":8000,"consecutive_failures":4}
+{"ts":"2026-08-27T10:09:24.717Z","agent_id":"unknown","event":"cycle_backoff","next_ms":8000,"consecutive_failures":4}
+{"ts":"2026-08-27T10:09:32.745Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:32.744Z","agent_id":"unknown","event":"cycle_error","error":"bbs whoami failed (rc=127): spawn failed: bbs"}
+{"ts":"2026-08-27T10:09:32.749Z","agent_id":"unknown","event":"cycle_backoff","next_ms":16000,"consecutive_failures":5}
+{"ts":"2026-08-27T10:09:32.751Z","agent_id":"unknown","event":"cycle_backoff","next_ms":16000,"consecutive_failures":5}
