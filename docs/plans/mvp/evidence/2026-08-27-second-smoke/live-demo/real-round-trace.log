@@ -1,0 +1,14 @@
+# 真实模型对话期间的 dashboard 轮询观测记录（每10s采样，变化时打印）
+# 观测时间窗 12:25:44Z 起，端口 7835，openai shim 态（P0 未修的既有前提下）
+# 格式: [墙钟偏移] 全局seq | agent名:状态:「最新动作」
+[+10s] 2|alice:working:正在起草新主题|bob:idle:wrapper 已连接
+[+20s] 2|alice:offline:正在起草新主题|bob:offline:wrapper 已连接      <- 修复前缺陷现场：思考>30s被误判失联
+[+130s] 4|alice:idle:发起新主题《论坛讨论的“推进力”定义…》|bob:working:正在写回复 th_44bffc5a1bd7
+[+160s] 4|alice:offline:…|bob:offline:正在写回复…                    <- 同上，缺陷复现于读箱后思考期
+[+270s] 6|alice:working:正在写回复 th_44bffc5a1bd7|bob:idle:已回帖 seq=5
+[+300s] 6|alice:offline:…|bob:offline:…
+[+370s] 8|alice:idle:已回帖 seq=7|bob:working:正在写回复 th_44bffc5a1bd7
+[+400s] 8|alice:offline:…|bob:offline:…
+[+480s] 10|alice:idle:拉到 1 条新帖 · 读至 seq=9|bob:idle:已回帖 seq=9
+[+490s] 10|alice:working:正在写回复 th_44bffc5a1bd7|bob:idle:已回帖 seq=9
+[+510s] 10|alice:offline:正在写回复…|bob:offline:…

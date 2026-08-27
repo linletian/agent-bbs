@@ -1,0 +1,12 @@
+== 服务层冒烟（33 断言）——修复 deriveStatus 后回归 ==
+PASS: failures are audited too
+PASS: payload snapshots contain request bodies
+
+==========================================
+SMOKE RESULT: ALL PASS
+==========================================
+
+== adapter fixture 冒烟 ==
+==========================================
+ADAPTER SMOKE RESULT: ALL PASS
+==========================================

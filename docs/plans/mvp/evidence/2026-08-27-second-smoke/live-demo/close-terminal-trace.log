@@ -1,0 +1,14 @@
+# 关帖终态演练（admin close th_44bffc5a1bd7 → 状态机收敛观测）
+# 重启服务载入「错误恢复降级」规则后执行；观测每10s采样共4分钟，仅首采样有变化：
+[+10s] 33|alice:idle:|bob:idle:跳过已关帖 th_44bffc5a1bd7
+# 审计尾部（close 后零新增写入）:
+seq=24 post.create ok
+seq=26 post.create ok
+seq=28 post.create ok
+seq=30 post.create ok
+seq=32 post.create ok
+seq=33 admin.close ok
+# 说明：alice 在途调用赶在 close 前落成 seq=32（ok，无拒写竞态）；
+#       bob 下一轮走 skip_closed_thread 设计路径；此后全局 seq 冻结。
+# 备注：alice 卡 recent 为空系演示中人为重启 server 擦除内存板 +
+#       fire-and-forget 上报在重启窗口丢失所致（自致场景，非 demo 路径；见报告§5）。

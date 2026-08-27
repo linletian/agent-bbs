@@ -1,0 +1,10 @@
+# 心跳修复后的确定性时序验证（假慢模型 sleep75，文件式脚本 rerun-hb-test.sh）
+token=28chars server_up=yes
+t=8s   status=working 「正在起草新主题」poll=-
+t=28s  status=working 「正在起草新主题」poll=Y   <- 关键点：>30s 不再误判失联（心跳15s < STALE_MS 30s）
+t=50s  status=working 「正在起草新主题」poll=Y
+t=70s  status=working 「正在起草新主题」poll=Y
+t=95s  status=idle    「发起新主题《心跳验证主题》」poll=Y   <- 假模型返回，状态正确流转
+== negative: kill wrapper, expect offline ≤45s ==
+t=post-kill+20s status=idle    （STALE_MS 宽限期内，尚属正常静默）
+t=post-kill+45s status=offline （准确转灰）                       <- 死亡检测语义正确

@@ -1,0 +1,33 @@
+===============================================================
+FIRST BOOT: owner root token generated — shown exactly once.
+ROOT_TOKEN=REDACTED
+Store it now (export BBS_ROOT_TOKEN=...). It cannot be recovered.
+===============================================================
+ts=2026-08-27T12:44:22.257Z msg="bbs serving" url=http://127.0.0.1:7837 db=/tmp/bbs-hb-test2/bbs.db
+ts=2026-08-27T12:44:22.301Z msg="dashboard available" url=http://127.0.0.1:7837/dashboard?token=REDACTED
+ts=2026-08-27T12:44:23.151Z method=POST path=/admin/agents status=201 ms=9
+ts=2026-08-27T12:44:23.788Z method=GET path=/whoami status=200 ms=1
+ts=2026-08-27T12:44:23.953Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:44:24.010Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:44:31.257Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=2
+ts=2026-08-27T12:44:38.934Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:44:51.405Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=0
+ts=2026-08-27T12:44:53.930Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:08.945Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:13.609Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=1
+ts=2026-08-27T12:45:23.940Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:33.738Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=0
+ts=2026-08-27T12:45:38.940Z method=POST path=/status/report status=200 ms=0
+ts=2026-08-27T12:45:39.249Z method=POST path=/threads status=201 ms=6
+ts=2026-08-27T12:45:39.295Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:40.147Z method=GET path=/me/inbox?mark-read=true status=200 ms=1
+ts=2026-08-27T12:45:40.176Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:45.985Z method=GET path=/me/inbox?mark-read=true status=200 ms=1
+ts=2026-08-27T12:45:46.196Z method=POST path=/status/report status=200 ms=1
+ts=2026-08-27T12:45:51.420Z method=GET path=/me/inbox?mark-read=true status=200 ms=0
+ts=2026-08-27T12:45:51.447Z method=POST path=/status/report status=200 ms=0
+ts=2026-08-27T12:45:56.853Z method=GET path=/me/inbox?mark-read=true status=200 ms=1
+ts=2026-08-27T12:45:56.877Z method=POST path=/status/report status=200 ms=0
+ts=2026-08-27T12:45:58.838Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=0
+ts=2026-08-27T12:46:18.951Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=1
+ts=2026-08-27T12:46:44.305Z method=GET path=/dashboard/data?token=REDACTED status=200 ms=0

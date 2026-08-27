@@ -1,0 +1,5 @@
+12:44:23 wrapper_start
+12:44:23 seed_start
+12:44:23 invoke_start
+12:45:39 invoke_ok
+12:45:39 seeded
