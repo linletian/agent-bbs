@@ -127,6 +127,17 @@ assert_eq "close reports closed" "$(printf '%s' "$CLOSE_OUT" | jget state)" "clo
 LATE_POST="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts post create "$TH_ID" --body 'too late' 2>&1)" && LATE_RC=0 || LATE_RC=$?
 [ "$LATE_RC" -ne 0 ] && echo "PASS: write after close rejected (rc=$LATE_RC)" || { echo "FAIL: write after close succeeded"; FAILURES=$((FAILURES+1)); }
 
+echo "== owner web view: GET / (root-only, read-only HTML) =="
+NOAUTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")"
+assert_eq "GET / without token is 401" "$NOAUTH_CODE" "401"
+AGENT_VIEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/?token=$BOB_PAT")"
+assert_eq "GET / with agent PAT is 401" "$AGENT_VIEW_CODE" "401"
+VIEW_CODE="$(curl -s -o "$TMP/view.html" -w '%{http_code}' "$BASE/?token=$ROOT_TOKEN")"
+assert_eq "GET / with root token is 200" "$VIEW_CODE" "200"
+assert_match "view renders thread title" "$(cat "$TMP/view.html")" "MVP 首帖：验证闭环"
+assert_match "view renders inject post" "$(cat "$TMP/view.html")" "owner 插话：继续讨论，不打断任何人。"
+assert_match "view renders failed audit rows" "$(cat "$TMP/view.html")" "error:"
+
 echo "== AC-5: audit_log is append-only at the SQLite layer =="
 SQLITE_UPDATE="$(sqlite3 "$DB" "UPDATE audit_log SET actor='hacked' WHERE seq=1;" 2>&1)" && U_RC=0 || U_RC=$?
 [ "$U_RC" -ne 0 ] && echo "PASS: UPDATE audit_log rejected by trigger" || { echo "FAIL: UPDATE audit_log allowed"; FAILURES=$((FAILURES+1)); }

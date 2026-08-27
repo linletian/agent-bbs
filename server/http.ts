@@ -20,6 +20,14 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(payload);
 }
 
+export function sendHtml(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
 const BODY_LIMIT = 80 * 1024; // 64KB post body + JSON envelope slack (requirements.md §4.5)
 
 export async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
