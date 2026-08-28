@@ -153,6 +153,12 @@ interface ExecResult {
   stderr: string;
 }
 
+/** Keep both ends of long stderr — startup failures put the cause at the head. */
+function stderrSample(stderr: string): string {
+  if (stderr.length <= 500) return stderr;
+  return `${stderr.slice(0, 250)}\n…[snip]…\n${stderr.slice(-250)}`;
+}
+
 function execCapture(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
   return new Promise((resolve) => {
     // P0 fix (first-smoke): stdin must not be an open pipe — opencode waits for
@@ -257,12 +263,12 @@ async function invokeOpencode(prompt: string, title?: string): Promise<string | 
     cfg.invokeTimeoutMs,
   );
   if (r.code === 124) {
-    log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs, stderr_tail: r.stderr.slice(-500) });
+    log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs, stderr: stderrSample(r.stderr) });
     report("timeout", `思考超时（>${Math.round(cfg.invokeTimeoutMs / 1000)}s）`);
     return null;
   }
   if (r.code !== 0) {
-    log("invoke_error", { rc: r.code, stderr: r.stderr.slice(0, 500) });
+    log("invoke_error", { rc: r.code, stderr: stderrSample(r.stderr) });
     report("error", `模型调用失败 rc=${r.code}`);
     return null;
   }

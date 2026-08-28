@@ -11,7 +11,9 @@ export async function threadCommand(ctx: CommandContext): Promise<void> {
     const body = flags["body"];
     if (!title || !body) fail("thread create requires --title and --body");
     const payload: Record<string, unknown> = { title, body };
-    if (flags["schema"] !== undefined) payload["schema_json"] = flags["schema"];
+    if (flags["schema"] !== undefined) {
+      payload["schema_json"] = flags["schema"] === "null" ? null : flags["schema"];
+    }
     const r = await apiRequest(cfg, "POST", "/threads", { body: payload });
     expectOkOrExit(r, "thread create");
     printResult(r.body, format);

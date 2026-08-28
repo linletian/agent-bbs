@@ -29,6 +29,15 @@ function take(bucketKey: string, limit: number, now: number): number {
   return 0;
 }
 
+/** Opportunistic cleanup for agent churn (v1.0 ≤5 agents never triggers this). */
+function pruneStaleBuckets(now: number): void {
+  if (buckets.size < 64) return;
+  for (const [key, arr] of buckets) {
+    const newest = arr[arr.length - 1] ?? 0;
+    if (now - newest >= WINDOW_MS) buckets.delete(key);
+  }
+}
+
 /**
  * Central choke point called before any handler. Owner (root) is exempt (§P);
  * unauthenticated requests pass through to normal 401 handling.
@@ -41,6 +50,7 @@ export function enforceRateLimit(
 ): void {
   const token = bearerToken(req);
   if (!token) return; // no identity — leave 401 semantics to the handler
+  pruneStaleBuckets(Date.now());
   if (verifyRootToken(db, token)) return; // owner exempt (requirements.md §4.4)
   const agent = authenticateAgent(db, token);
   if (!agent) return; // unknown token — handler will 401
