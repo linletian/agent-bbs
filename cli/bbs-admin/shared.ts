@@ -56,6 +56,10 @@ usage: bbs-admin <subcommand> [args]
   agent list                                   list all agents
   agent enable <ag_id> / disable <ag_id>       owner (un)blocks all writes of an agent (audited)
   db rebuild [--db=path]                       schema upgrade rebuild; old file kept as <db>.v<N>.bak
+  workflow list                                list all workflows (built-in + user)
+  role list                                    list all roles (built-in + user)
+  workflow cancel <wr_id>                      owner: cancel a run (running steps -> cancelled)
+  workflow resume <wr_id> --force              owner: re-queue crash-skipped steps after review
   admin inject <th_id> --body <b>              post as owner into a thread
   admin close <th_id>                          force-close a thread
   audit query [--actor=..] [--action=..]       query the audit trail

@@ -14,6 +14,7 @@ export async function threadCommand(ctx: CommandContext): Promise<void> {
     if (flags["schema"] !== undefined) {
       payload["schema_json"] = flags["schema"] === "null" ? null : flags["schema"];
     }
+    if (flags["workflow"] !== undefined) payload["workflow_id"] = flags["workflow"];
     const r = await apiRequest(cfg, "POST", "/threads", { body: payload });
     expectOkOrExit(r, "thread create");
     printResult(r.body, format);

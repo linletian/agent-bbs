@@ -16,5 +16,19 @@ export async function workflowCommand(ctx: CommandContext): Promise<void> {
     printResult(r.body, format);
     return;
   }
+  if (action === "run") {
+    const wfId = positionals[1];
+    const thId = flags["thread"];
+    const key = flags["idempotency-key"];
+    if (!wfId || !thId || !key) {
+      fail("workflow run requires <wf_id> --thread=<th_id> --idempotency-key=<key>");
+    }
+    const r = await apiRequest(cfg, "POST", `/workflows/${wfId}/runs`, {
+      body: { thread_id: thId, idempotency_key: key },
+    });
+    expectOkOrExit(r, "workflow run");
+    printResult(r.body, format);
+    return;
+  }
   fail(`unknown action '${action}' for 'workflow'`);
 }

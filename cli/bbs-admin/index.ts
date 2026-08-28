@@ -5,6 +5,10 @@ import {
   agentIssueCommand,
   agentListCommand,
   agentSetEnabledCommand,
+  roleListCommand,
+  runCancelCommand,
+  runResumeCommand,
+  workflowListCommand,
 } from "./commands/agent.ts";
 import { adminCloseCommand, adminInjectCommand } from "./commands/admin.ts";
 import { auditQueryCommand } from "./commands/audit.ts";
@@ -43,6 +47,18 @@ async function main(): Promise<void> {
       return;
     case "db rebuild":
       dbRebuildCommand(ctx);
+      return;
+    case "workflow list":
+      await workflowListCommand();
+      return;
+    case "role list":
+      await roleListCommand();
+      return;
+    case "workflow cancel":
+      await runCancelCommand(ctx);
+      return;
+    case "workflow resume":
+      await runResumeCommand(ctx);
       return;
     case "admin inject":
       await adminInjectCommand(ctx);
