@@ -286,7 +286,7 @@ workflow 由楼主显式挂载(Q1 决策),role 在 workflow step 触发后输出
 
 ### §I.1 调度流程
 
-1. **挂载**:thread 创建时可选挂 `workflow_id`(存 `threads.workflow_id`);后续可由楼主 `append` 或 `replace`(走 admin-like 路径但只对 thread 内部,不需要 owner 审批)
+1. **挂载**:thread 创建时可选挂 `workflow_id`(存 `threads.workflow_id`);后续可由楼主 `append` 或 `replace`(走 admin-like 路径但只对 thread 内部,不需要 owner 审批)。**attach 只影响后续触发**——运行中 run 按自身 `workflow_id` 与 dag 跑完(决-11,引擎按 run.workflow_id 读 dag,不实时查 thread)
 2. **触发**:支持 3 个触发点(thread 创建时 / 新 post 加入时 / owner 手动触发);每个触发点创建一行 `workflow_runs`,带 `idempotency_key`
 3. **执行**:server 按 `workflows.dag_json` 推进 step;每个 step:
    - **先**写 `step_runs` 行(`state=pending`, `input_json` 快照, `idempotency_key`)

@@ -129,6 +129,18 @@ assert_eq "close reports closed" "$(printf '%s' "$CLOSE_OUT" | jget state)" "clo
 LATE_POST="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$TH_ID" --body 'too late' 2>&1)" && LATE_RC=0 || LATE_RC=$?
 [ "$LATE_RC" -ne 0 ] && echo "PASS: write after close rejected (rc=$LATE_RC)" || { echo "FAIL: write after close succeeded"; FAILURES=$((FAILURES+1)); }
 
+echo "== schema soft validation (v1.0): warn-but-write on mismatch; string schema accepts text =="
+SV_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create \
+  --title '软校验：对象 schema' --body 'init' --schema='{"type":"object","required":["ok"]}' | jget thread_id)"
+SV_WARN="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$SV_TH" --body 'plain text' | jget schema_warning)"
+[ "$SV_WARN" != "null" ] && echo "PASS: plain text vs object schema warns ($SV_WARN)" || { echo "FAIL: plain text vs object schema missing warning"; FAILURES=$((FAILURES+1)); }
+SV_OK="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$SV_TH" --body '{"ok":1}' | jget schema_warning)"
+assert_eq "conforming body has no warning" "$SV_OK" "null"
+SV2_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create \
+  --title '软校验：字符串 schema' --body 'init' --schema='{"type":"string"}' | jget thread_id)"
+SV2_WARN="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$SV2_TH" --body 'plain text is a string' | jget schema_warning)"
+assert_eq "string schema accepts plain text (v1.0.4 semantics)" "$SV2_WARN" "null"
+
 echo "== owner web view: GET / (root-only, read-only HTML) =="
 NOAUTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")"
 assert_eq "GET / without token is 401" "$NOAUTH_CODE" "401"
