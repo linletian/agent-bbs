@@ -195,11 +195,17 @@ function requireThreadOwner(db: Database, req: IncomingMessage, thread: ThreadRo
 /**
  * Minimal JSON-Schema subset validator for soft schema checks (v1.0-plan M2):
  * type / required / properties / enum only — failure is advisory, never blocking (Q4).
+ * Bodies that are not valid JSON are treated as plain strings: a text body only
+ * warns when the schema genuinely expects a non-string (e.g. type=object).
  */
 function softValidateSchema(body: string, schemaJson: string): string | null {
   let schema: Record<string, unknown>;
   try {
-    schema = JSON.parse(schemaJson) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(schemaJson);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return "thread schema_json is not a schema object";
+    }
+    schema = parsed as Record<string, unknown>;
   } catch {
     return "thread schema_json is not valid JSON";
   }
@@ -207,7 +213,7 @@ function softValidateSchema(body: string, schemaJson: string): string | null {
   try {
     doc = JSON.parse(body);
   } catch {
-    return "body is not valid JSON";
+    doc = body; // plain text — validate as a string document
   }
   const check = (node: unknown, s: Record<string, unknown>, path: string): string | null => {
     const t = s["type"];
@@ -685,12 +691,9 @@ async function hDeleteThread(ctx: RouteCtx): Promise<void> {
 async function hUpdateThread(ctx: RouteCtx): Promise<void> {
   const { db, req, res, params } = ctx;
   const thId = params["id"] ?? "";
-  let actor = "unknown";
-  await auditedWrite(db, () => actor, "thread.update", "thread", () => thId, async () => {
+  await auditedWrite(db, () => actorLabel(db, req), "thread.update", "thread", () => thId, async () => {
     const thread = getThreadOr404(db, thId);
     requireThreadOwner(db, req, thread);
-    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
-    actor = tokenAgent?.id ?? "root";
     const body = await readJsonBody(req);
     const updates: string[] = [];
     const values: Array<string | null> = [];
@@ -715,7 +718,7 @@ async function hUpdateThread(ctx: RouteCtx): Promise<void> {
     tx(db, () => {
       db.prepare(`UPDATE threads SET ${updates.join(", ")} WHERE id = ?`).run(...values, thId);
       audit(db, {
-        actor,
+        actor: actorLabel(db, req),
         action: "thread.update",
         target_type: "thread",
         target_id: thId,
@@ -767,12 +770,9 @@ function hUnlockThread(ctx: RouteCtx): Promise<void> {
 async function hBanAgent(ctx: RouteCtx): Promise<void> {
   const { db, req, res, params } = ctx;
   const thId = params["id"] ?? "";
-  let actor = "unknown";
-  await auditedWrite(db, () => actor, "thread.ban", "thread", () => thId, async () => {
+  await auditedWrite(db, () => actorLabel(db, req), "thread.ban", "thread", () => thId, async () => {
     const thread = getThreadOr404(db, thId);
     requireThreadOwner(db, req, thread);
-    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
-    actor = tokenAgent?.id ?? "root";
     const body = await readJsonBody(req);
     const targetId = requireString(body, "agent_id", 64);
     const target = getAgentById(db, targetId);
@@ -793,7 +793,7 @@ async function hBanAgent(ctx: RouteCtx): Promise<void> {
         targetId,
       );
       audit(db, {
-        actor,
+        actor: actorLabel(db, req),
         action: "thread.ban",
         target_type: "agent",
         target_id: targetId,
@@ -808,12 +808,9 @@ async function hBanAgent(ctx: RouteCtx): Promise<void> {
 async function hUnbanAgent(ctx: RouteCtx): Promise<void> {
   const { db, req, res, params } = ctx;
   const thId = params["id"] ?? "";
-  let actor = "unknown";
-  await auditedWrite(db, () => actor, "thread.unban", "thread", () => thId, async () => {
+  await auditedWrite(db, () => actorLabel(db, req), "thread.unban", "thread", () => thId, async () => {
     const thread = getThreadOr404(db, thId);
     requireThreadOwner(db, req, thread);
-    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
-    actor = tokenAgent?.id ?? "root";
     const body = await readJsonBody(req);
     const targetId = requireString(body, "agent_id", 64);
     tx(db, () => {
@@ -823,7 +820,7 @@ async function hUnbanAgent(ctx: RouteCtx): Promise<void> {
         thId,
       );
       audit(db, {
-        actor,
+        actor: actorLabel(db, req),
         action: "thread.unban",
         target_type: "agent",
         target_id: targetId,
@@ -838,12 +835,9 @@ async function hUnbanAgent(ctx: RouteCtx): Promise<void> {
 async function hAttachWorkflow(ctx: RouteCtx): Promise<void> {
   const { db, req, res, params } = ctx;
   const thId = params["id"] ?? "";
-  let actor = "unknown";
-  await auditedWrite(db, () => actor, "workflow.attach", "thread", () => thId, async () => {
+  await auditedWrite(db, () => actorLabel(db, req), "workflow.attach", "thread", () => thId, async () => {
     const thread = getThreadOr404(db, thId);
     requireThreadOwner(db, req, thread);
-    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
-    actor = tokenAgent?.id ?? "root";
     const body = await readJsonBody(req);
     const wfId = requireString(body, "workflow_id", 64);
     const wf = db.prepare("SELECT id, name FROM workflows WHERE id = ?").get(wfId) as
@@ -851,9 +845,11 @@ async function hAttachWorkflow(ctx: RouteCtx): Promise<void> {
       | undefined;
     if (!wf) throw new ApiError(404, "workflow_not_found", `workflow '${wfId}' does not exist`);
     tx(db, () => {
+      // attach affects FUTURE triggers only — existing runs keep their own workflow_id
+      // and finish on their own dag (AC-2-aligned: governance never rewrites control flow)
       db.prepare("UPDATE threads SET workflow_id = ? WHERE id = ?").run(wfId, thId);
       audit(db, {
-        actor,
+        actor: actorLabel(db, req),
         action: "workflow.attach",
         target_type: "thread",
         target_id: thId,
