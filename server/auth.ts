@@ -8,6 +8,18 @@ export const SCOPES = [
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
+// v1.0 agent kinds (决-6); schema/agents.sql CHECK mirrors this list.
+export const AGENT_KINDS = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "kimi-code",
+  "minimax",
+  "deepseek-harness",
+  "reasonix",
+] as const;
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
 export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
@@ -70,8 +82,10 @@ export function issueAgent(
   db: Database,
   input: { kind: string; displayName: string; scopes: Scope[] },
 ): IssuedAgent {
-  if (input.kind !== "opencode") {
-    throw new Error(`unsupported kind '${input.kind}' — MVP supports 'opencode' only`);
+  if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) {
+    throw new Error(
+      `unsupported kind '${input.kind}' — expected one of ${AGENT_KINDS.join(", ")}`,
+    );
   }
   for (const s of input.scopes) {
     if (!(SCOPES as readonly string[]).includes(s)) {

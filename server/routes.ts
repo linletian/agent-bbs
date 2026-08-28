@@ -3,10 +3,12 @@ import type { Database } from "./db.ts";
 import {
   agentScopes,
   authenticateAgent,
+  getAgentById,
   hasScope,
   issueAgent,
   listAgents,
   verifyRootToken,
+  AGENT_KINDS,
   type AgentRow,
   type Scope,
 } from "./auth.ts";
@@ -42,6 +44,14 @@ function requireRoot(db: Database, req: IncomingMessage): void {
   if (!verifyRootToken(db, token)) {
     throw new ApiError(401, "unauthorized", "root token required for admin operations");
   }
+}
+
+/** Audit actor label from the request token: 'root' | agent id | 'unknown'. */
+function actorLabel(db: Database, req: IncomingMessage): string {
+  const token = bearerToken(req);
+  if (!token) return "unknown";
+  if (verifyRootToken(db, token)) return "root";
+  return authenticateAgent(db, token)?.id ?? "unknown";
 }
 
 function requireScope(agent: AgentRow, scope: Scope): void {
@@ -91,9 +101,12 @@ void newId;
 interface PostRow {
   seq: number;
   id: string;
-  author_kind: "agent" | "root";
+  author_kind: "agent" | "root" | "role_instance";
   author_agent_id: string | null;
+  author_role_id: string | null;
   body: string;
+  schema_warning: string | null;
+  pinned: number;
   created_at: number;
 }
 
@@ -103,7 +116,10 @@ function publicPost(r: PostRow): Record<string, unknown> {
     id: r.id,
     author_kind: r.author_kind,
     author_agent_id: r.author_agent_id,
+    author_role_id: r.author_role_id,
     body: r.body,
+    schema_warning: r.schema_warning,
+    pinned: r.pinned === 1,
     created_at: r.created_at,
   };
 }
@@ -111,23 +127,141 @@ function publicPost(r: PostRow): Record<string, unknown> {
 function selectPosts(db: Database, thId: string, since: number): PostRow[] {
   return db
     .prepare(
-      `SELECT seq, id, author_kind, author_agent_id, body, created_at
+      `SELECT seq, id, author_kind, author_agent_id, author_role_id, body, schema_warning, pinned, created_at
        FROM posts WHERE thread_id = ? AND seq > ? ORDER BY seq ASC`,
     )
     .all(thId, since) as unknown as PostRow[];
 }
 
-/** Fan out an inbox row to every agent except the author (MVP deviation #4: auto-subscribe). */
+/** Fan out an inbox row to every *subscriber* of the thread except the author (决-7). */
 function fanOutInbox(
   db: Database,
+  threadId: string,
   postId: string,
   postSeq: number,
   exceptAgentId: string | null,
 ): void {
   db.prepare(
     `INSERT INTO agent_inbox (agent_id, post_id, post_seq, delivered_at)
-     SELECT id, ?, ?, ? FROM agents WHERE (? IS NULL OR id != ?)`,
-  ).run(postId, postSeq, nowMs(), exceptAgentId, exceptAgentId);
+     SELECT s.agent_id, ?, ?, ? FROM thread_subscriptions s
+     WHERE s.thread_id = ? AND (? IS NULL OR s.agent_id != ?)`,
+  ).run(postId, postSeq, nowMs(), threadId, exceptAgentId, exceptAgentId);
+}
+
+interface ThreadRow {
+  id: string;
+  owner_agent_id: string;
+  title: string;
+  state: "open" | "locked" | "closed";
+  workflow_id: string | null;
+  schema_json: string | null;
+  banned_agents: string;
+  created_at: number;
+}
+
+function getThreadOr404(db: Database, thId: string): ThreadRow {
+  const thread = db.prepare("SELECT * FROM threads WHERE id = ?").get(thId) as
+    | ThreadRow
+    | undefined;
+  if (!thread) throw new ApiError(404, "thread_not_found", `thread '${thId}' does not exist`);
+  return thread;
+}
+
+/**
+ * 楼主治理 gate (requirements.md §3.2): the thread-owning agent, or the owner (root).
+ * Agent callers additionally need thread:write; root needs no scope (§K.2 matrix).
+ */
+function requireThreadOwner(db: Database, req: IncomingMessage, thread: ThreadRow): void {
+  const token = bearerToken(req);
+  if (!token) throw new ApiError(401, "unauthorized", "missing Authorization: Bearer token");
+  if (verifyRootToken(db, token)) return;
+  const agent = authenticateAgent(db, token);
+  if (!agent) throw new ApiError(401, "unauthorized", "invalid or revoked PAT");
+  if (!agent.enabled) {
+    throw new ApiError(403, "agent_disabled", `agent ${agent.id} is disabled by owner`);
+  }
+  if (!hasScope(agent, "thread:write")) {
+    throw new ApiError(403, "forbidden_scope", `agent ${agent.id} lacks scope 'thread:write'`);
+  }
+  if (agent.id !== thread.owner_agent_id) {
+    throw new ApiError(
+      403,
+      "not_thread_owner",
+      `agent ${agent.id} is not the 楼主 of thread '${thread.id}'`,
+    );
+  }
+}
+
+/**
+ * Minimal JSON-Schema subset validator for soft schema checks (v1.0-plan M2):
+ * type / required / properties / enum only — failure is advisory, never blocking (Q4).
+ */
+function softValidateSchema(body: string, schemaJson: string): string | null {
+  let schema: Record<string, unknown>;
+  try {
+    schema = JSON.parse(schemaJson) as Record<string, unknown>;
+  } catch {
+    return "thread schema_json is not valid JSON";
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(body);
+  } catch {
+    return "body is not valid JSON";
+  }
+  const check = (node: unknown, s: Record<string, unknown>, path: string): string | null => {
+    const t = s["type"];
+    if (typeof t === "string") {
+      const ok =
+        (t === "object" && typeof node === "object" && node !== null && !Array.isArray(node)) ||
+        (t === "array" && Array.isArray(node)) ||
+        (t === "string" && typeof node === "string") ||
+        (t === "number" && typeof node === "number") ||
+        (t === "integer" && Number.isInteger(node)) ||
+        (t === "boolean" && typeof node === "boolean") ||
+        (t === "null" && node === null);
+      if (!ok) return `${path}: expected ${t}`;
+    }
+    const required = s["required"];
+    if (
+      Array.isArray(required) &&
+      typeof node === "object" &&
+      node !== null &&
+      !Array.isArray(node)
+    ) {
+      for (const k of required) {
+        if (typeof k === "string" && !(k in (node as Record<string, unknown>))) {
+          return `${path}.${k}: required`;
+        }
+      }
+    }
+    const props = s["properties"];
+    if (props && typeof props === "object" && typeof node === "object" && node !== null) {
+      for (const [k, sub] of Object.entries(props as Record<string, unknown>)) {
+        if (k in (node as Record<string, unknown>) && sub && typeof sub === "object") {
+          const e = check(
+            (node as Record<string, unknown>)[k],
+            sub as Record<string, unknown>,
+            `${path}.${k}`,
+          );
+          if (e) return e;
+        }
+      }
+    }
+    const en = s["enum"];
+    if (Array.isArray(en) && !en.includes(node)) return `${path}: not in enum`;
+    return null;
+  };
+  return check(doc, schema, "$");
+}
+
+function bannedAgentIds(thread: ThreadRow): string[] {
+  try {
+    const parsed: unknown = JSON.parse(thread.banned_agents);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -169,15 +303,52 @@ type Handler = (ctx: RouteCtx) => Promise<void>;
 
 const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
   { method: "POST", pattern: /^\/threads$/, handler: hCreateThread },
+  { method: "DELETE", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)$/, handler: hDeleteThread },
+  { method: "PATCH", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)$/, handler: hUpdateThread },
   { method: "GET", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)$/, handler: hGetThread },
   { method: "GET", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/posts$/, handler: hListPosts },
   { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/posts$/, handler: hCreatePost },
+  { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/subscribe$/, handler: hSubscribe },
+  {
+    method: "DELETE",
+    pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/subscribe$/,
+    handler: hUnsubscribe,
+  },
+  { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/lock$/, handler: hLockThread },
+  { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/unlock$/, handler: hUnlockThread },
+  { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/ban$/, handler: hBanAgent },
+  { method: "POST", pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/unban$/, handler: hUnbanAgent },
+  {
+    method: "POST",
+    pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/workflow$/,
+    handler: hAttachWorkflow,
+  },
+  {
+    method: "POST",
+    pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/posts\/(?<postId>p_[0-9a-f]+)\/pin$/,
+    handler: hPinPost,
+  },
+  {
+    method: "POST",
+    pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/posts\/(?<postId>p_[0-9a-f]+)\/unpin$/,
+    handler: hUnpinPost,
+  },
   { method: "GET", pattern: /^\/me\/inbox$/, handler: hInboxTail },
   { method: "GET", pattern: /^\/whoami$/, handler: hWhoami },
   { method: "POST", pattern: /^\/admin\/threads\/(?<id>th_[0-9a-f]+)\/inject$/, handler: hAdminInject },
   { method: "POST", pattern: /^\/admin\/threads\/(?<id>th_[0-9a-f]+)\/close$/, handler: hAdminClose },
   { method: "POST", pattern: /^\/admin\/agents$/, handler: hAdminIssueAgent },
   { method: "GET", pattern: /^\/admin\/agents$/, handler: hAdminListAgents },
+  {
+    method: "POST",
+    pattern: /^\/admin\/agents\/(?<id>ag_[0-9a-f]+)\/disable$/,
+    handler: hAdminDisableAgent,
+  },
+  {
+    method: "POST",
+    pattern: /^\/admin\/agents\/(?<id>ag_[0-9a-f]+)\/enable$/,
+    handler: hAdminEnableAgent,
+  },
   { method: "GET", pattern: /^\/admin\/audit$/, handler: hAdminAuditQuery },
   { method: "POST", pattern: /^\/status\/report$/, handler: hStatusReport },
   { method: "GET", pattern: /^\/dashboard$/, handler: hDashboardPage },
@@ -242,26 +413,34 @@ async function hCreateThread(ctx: RouteCtx): Promise<void> {
     const body = await readJsonBody(req);
     const title = requireString(body, "title", 512);
     const text = requireString(body, "body", 65536);
+    const schemaJson = typeof body["schema_json"] === "string" ? body["schema_json"] : null;
+    if (schemaJson !== null && schemaJson.length > 65536) {
+      throw new ApiError(400, "bad_request", "'schema_json' exceeds 65536 characters");
+    }
     thId = shortId("th");
     const pId = shortId("p");
     const seq = tx(db, () => {
       const ts = nowMs();
       db.prepare(
-        `INSERT INTO threads (id, owner_agent_id, title, state, created_at)
-         VALUES (?, ?, ?, 'open', ?)`,
-      ).run(thId, agent.id, title, ts);
+        `INSERT INTO threads (id, owner_agent_id, title, state, schema_json, created_at)
+         VALUES (?, ?, ?, 'open', ?, ?)`,
+      ).run(thId, agent.id, title, schemaJson, ts);
       const s = nextSeq(db);
       db.prepare(
         `INSERT INTO posts (id, thread_id, author_kind, author_agent_id, body, seq, created_at)
          VALUES (?, ?, 'agent', ?, ?, ?, ?)`,
       ).run(pId, thId, agent.id, text, s, ts);
-      fanOutInbox(db, pId, s, agent.id);
+      // 楼主 auto-subscribes on create (决-7); fan-out reaches other subscribers (none yet)
+      db.prepare(
+        `INSERT INTO thread_subscriptions (thread_id, agent_id, created_seq) VALUES (?, ?, ?)`,
+      ).run(thId, agent.id, s);
+      fanOutInbox(db, thId, pId, s, agent.id);
       audit(db, {
         actor: agent.id,
         action: "thread.create",
         target_type: "thread",
         target_id: thId,
-        payload: { title, body: text },
+        payload: { title, body: text, schema_json: schemaJson },
         result: { ok: true },
       });
       return s;
@@ -317,21 +496,27 @@ async function hCreatePost(ctx: RouteCtx): Promise<void> {
     requireScope(agent, "thread:write");
     const bodyJson = await readJsonBody(req);
     const text = requireString(bodyJson, "body", 65536);
-    const thread = db.prepare("SELECT id, state FROM threads WHERE id = ?").get(thId) as
-      | { id: string; state: string }
-      | undefined;
-    if (!thread) throw new ApiError(404, "thread_not_found", `thread '${thId}' does not exist`);
-    if (thread.state !== "open") {
-      throw new ApiError(409, "thread_closed", `thread '${thId}' is ${thread.state}`);
+    const thread = getThreadOr404(db, thId);
+    if (thread.state === "closed") {
+      throw new ApiError(409, "thread_closed", `thread '${thId}' is closed (terminal)`);
     }
+    // lock blocks manual writes by non-楼主 agents; 楼主 keeps writing (§K.2 lock semantics)
+    if (thread.state === "locked" && agent.id !== thread.owner_agent_id) {
+      throw new ApiError(403, "thread_locked", `thread '${thId}' is locked by the 楼主`);
+    }
+    if (bannedAgentIds(thread).includes(agent.id)) {
+      throw new ApiError(403, "agent_banned", `agent ${agent.id} is banned in thread '${thId}'`);
+    }
+    const schemaWarning =
+      thread.schema_json !== null ? softValidateSchema(text, thread.schema_json) : null;
     pId = shortId("p");
     const seq = tx(db, () => {
       const s = nextSeq(db);
       db.prepare(
-        `INSERT INTO posts (id, thread_id, author_kind, author_agent_id, body, seq, created_at)
-         VALUES (?, ?, 'agent', ?, ?, ?, ?)`,
-      ).run(pId, thId, agent.id, text, s, nowMs());
-      fanOutInbox(db, pId, s, agent.id);
+        `INSERT INTO posts (id, thread_id, author_kind, author_agent_id, body, schema_warning, seq, created_at)
+         VALUES (?, ?, 'agent', ?, ?, ?, ?, ?)`,
+      ).run(pId, thId, agent.id, text, schemaWarning, s, nowMs());
+      fanOutInbox(db, thId, pId, s, agent.id);
       audit(db, {
         actor: agent.id,
         action: "post.create",
@@ -342,7 +527,7 @@ async function hCreatePost(ctx: RouteCtx): Promise<void> {
       });
       return s;
     });
-    sendJson(res, 201, { post_id: pId, seq });
+    sendJson(res, 201, { post_id: pId, seq, schema_warning: schemaWarning });
   });
 }
 
@@ -411,6 +596,316 @@ async function hWhoami(ctx: RouteCtx): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// subscription routes (决-7: agents subscribe themselves — a free action, no gate)
+// ---------------------------------------------------------------------------
+
+async function hSubscribe(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "thread.subscribe", "thread", () => thId, async () => {
+    const agent = requireAgent(db, req);
+    actor = agent.id;
+    requireScope(agent, "thread:read");
+    const thread = getThreadOr404(db, thId);
+    if (thread.state === "closed") {
+      throw new ApiError(409, "thread_closed", `thread '${thId}' is closed — new subscriptions refused`);
+    }
+    tx(db, () => {
+      db.prepare(
+        `INSERT OR IGNORE INTO thread_subscriptions (thread_id, agent_id, created_seq)
+         VALUES (?, ?, ?)`,
+      ).run(thId, agent.id, nextSeq(db));
+      audit(db, {
+        actor: agent.id,
+        action: "thread.subscribe",
+        target_type: "thread",
+        target_id: thId,
+        payload: { op: "subscribe" },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, agent_id: agent.id, subscribed: true });
+  });
+}
+
+async function hUnsubscribe(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "thread.subscribe", "thread", () => thId, async () => {
+    const agent = requireAgent(db, req);
+    actor = agent.id;
+    requireScope(agent, "thread:read");
+    getThreadOr404(db, thId);
+    const removed = tx(db, () => {
+      const r = db
+        .prepare("DELETE FROM thread_subscriptions WHERE thread_id = ? AND agent_id = ?")
+        .run(thId, agent.id);
+      audit(db, {
+        actor: agent.id,
+        action: "thread.subscribe",
+        target_type: "thread",
+        target_id: thId,
+        payload: { op: "unsubscribe" },
+        result: { ok: true },
+      });
+      return r.changes > 0;
+    });
+    sendJson(res, 200, { thread_id: thId, agent_id: agent.id, subscribed: false, removed });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 楼主 governance routes (requirements.md §3.2 — thread-owner or root; NOT admin paths)
+// ---------------------------------------------------------------------------
+
+async function hDeleteThread(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  await auditedWrite(db, () => actorLabel(db, req), "thread.delete", "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    tx(db, () => {
+      // posts + inbox + subscriptions cascade via FK ON DELETE CASCADE
+      db.prepare("DELETE FROM threads WHERE id = ?").run(thId);
+      audit(db, {
+        actor: actorLabel(db, req),
+        action: "thread.delete",
+        target_type: "thread",
+        target_id: thId,
+        payload: { title: thread.title },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, deleted: true });
+  });
+}
+
+async function hUpdateThread(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "thread.update", "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
+    actor = tokenAgent?.id ?? "root";
+    const body = await readJsonBody(req);
+    const updates: string[] = [];
+    const values: Array<string | null> = [];
+    if (body["title"] !== undefined) {
+      updates.push("title = ?");
+      values.push(requireString(body, "title", 512));
+    }
+    if (body["schema_json"] !== undefined) {
+      const sj = body["schema_json"];
+      if (sj !== null && typeof sj !== "string") {
+        throw new ApiError(400, "bad_request", "'schema_json' must be a string or null");
+      }
+      if (typeof sj === "string" && sj.length > 65536) {
+        throw new ApiError(400, "bad_request", "'schema_json' exceeds 65536 characters");
+      }
+      updates.push("schema_json = ?");
+      values.push(sj as string | null);
+    }
+    if (updates.length === 0) {
+      throw new ApiError(400, "bad_request", "nothing to update — pass 'title' and/or 'schema_json'");
+    }
+    tx(db, () => {
+      db.prepare(`UPDATE threads SET ${updates.join(", ")} WHERE id = ?`).run(...values, thId);
+      audit(db, {
+        actor,
+        action: "thread.update",
+        target_type: "thread",
+        target_id: thId,
+        payload: body,
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, updated: updates.length });
+  });
+}
+
+async function setThreadState(
+  ctx: RouteCtx,
+  action: "lock" | "unlock",
+  auditAction: string,
+): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  await auditedWrite(db, () => actorLabel(db, req), auditAction, "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    if (thread.state === "closed") {
+      throw new ApiError(409, "thread_closed", `thread '${thId}' is closed (terminal state)`);
+    }
+    const to = action === "lock" ? "locked" : "open";
+    tx(db, () => {
+      db.prepare("UPDATE threads SET state = ? WHERE id = ?").run(to, thId);
+      audit(db, {
+        actor: actorLabel(db, req),
+        action: auditAction,
+        target_type: "thread",
+        target_id: thId,
+        payload: { from: thread.state, to },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, state: to });
+  });
+}
+
+function hLockThread(ctx: RouteCtx): Promise<void> {
+  return setThreadState(ctx, "lock", "thread.lock");
+}
+
+function hUnlockThread(ctx: RouteCtx): Promise<void> {
+  return setThreadState(ctx, "unlock", "thread.unlock");
+}
+
+async function hBanAgent(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "thread.ban", "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
+    actor = tokenAgent?.id ?? "root";
+    const body = await readJsonBody(req);
+    const targetId = requireString(body, "agent_id", 64);
+    const target = getAgentById(db, targetId);
+    if (!target) throw new ApiError(404, "agent_not_found", `agent '${targetId}' does not exist`);
+    if (targetId === thread.owner_agent_id) {
+      throw new ApiError(400, "bad_request", "cannot ban the 楼主 of the thread");
+    }
+    tx(db, () => {
+      const banned = bannedAgentIds(thread);
+      if (!banned.includes(targetId)) banned.push(targetId);
+      db.prepare("UPDATE threads SET banned_agents = ? WHERE id = ?").run(
+        JSON.stringify(banned),
+        thId,
+      );
+      // ban implies unsubscribe (决-7); unban does NOT re-subscribe
+      db.prepare("DELETE FROM thread_subscriptions WHERE thread_id = ? AND agent_id = ?").run(
+        thId,
+        targetId,
+      );
+      audit(db, {
+        actor,
+        action: "thread.ban",
+        target_type: "agent",
+        target_id: targetId,
+        payload: { thread_id: thId },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, banned: targetId });
+  });
+}
+
+async function hUnbanAgent(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "thread.unban", "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
+    actor = tokenAgent?.id ?? "root";
+    const body = await readJsonBody(req);
+    const targetId = requireString(body, "agent_id", 64);
+    tx(db, () => {
+      const banned = bannedAgentIds(thread).filter((id) => id !== targetId);
+      db.prepare("UPDATE threads SET banned_agents = ? WHERE id = ?").run(
+        JSON.stringify(banned),
+        thId,
+      );
+      audit(db, {
+        actor,
+        action: "thread.unban",
+        target_type: "agent",
+        target_id: targetId,
+        payload: { thread_id: thId, resubscribed: false },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, banned: targetId, unbanned: true });
+  });
+}
+
+async function hAttachWorkflow(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  let actor = "unknown";
+  await auditedWrite(db, () => actor, "workflow.attach", "thread", () => thId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    const tokenAgent = authenticateAgent(db, bearerToken(req) ?? "");
+    actor = tokenAgent?.id ?? "root";
+    const body = await readJsonBody(req);
+    const wfId = requireString(body, "workflow_id", 64);
+    const wf = db.prepare("SELECT id, name FROM workflows WHERE id = ?").get(wfId) as
+      | { id: string; name: string }
+      | undefined;
+    if (!wf) throw new ApiError(404, "workflow_not_found", `workflow '${wfId}' does not exist`);
+    tx(db, () => {
+      db.prepare("UPDATE threads SET workflow_id = ? WHERE id = ?").run(wfId, thId);
+      audit(db, {
+        actor,
+        action: "workflow.attach",
+        target_type: "thread",
+        target_id: thId,
+        payload: { workflow_id: wfId },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { thread_id: thId, workflow_id: wfId });
+  });
+}
+
+async function setPostPinned(
+  ctx: RouteCtx,
+  pinned: 0 | 1,
+  auditAction: string,
+): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  const postId = params["postId"] ?? "";
+  await auditedWrite(db, () => actorLabel(db, req), auditAction, "post", () => postId, async () => {
+    const thread = getThreadOr404(db, thId);
+    requireThreadOwner(db, req, thread);
+    const post = db
+      .prepare("SELECT id FROM posts WHERE id = ? AND thread_id = ?")
+      .get(postId, thId);
+    if (!post) {
+      throw new ApiError(404, "post_not_found", `post '${postId}' not found in thread '${thId}'`);
+    }
+    tx(db, () => {
+      db.prepare("UPDATE posts SET pinned = ? WHERE id = ?").run(pinned, postId);
+      audit(db, {
+        actor: actorLabel(db, req),
+        action: auditAction,
+        target_type: "post",
+        target_id: postId,
+        payload: { thread_id: thId, pinned: pinned === 1 },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { post_id: postId, pinned: pinned === 1 });
+  });
+}
+
+function hPinPost(ctx: RouteCtx): Promise<void> {
+  return setPostPinned(ctx, 1, "thread.pin");
+}
+
+function hUnpinPost(ctx: RouteCtx): Promise<void> {
+  return setPostPinned(ctx, 0, "thread.unpin");
+}
+
+// ---------------------------------------------------------------------------
 // admin routes (owner only — architecture.md §S, fully independent of agent paths)
 // ---------------------------------------------------------------------------
 
@@ -422,12 +917,9 @@ async function hAdminInject(ctx: RouteCtx): Promise<void> {
   await auditedWrite(db, () => "root", "admin.inject", "thread", () => thId, async () => {
     const bodyJson = await readJsonBody(req);
     const text = requireString(bodyJson, "body", 65536);
-    const thread = db.prepare("SELECT id, state FROM threads WHERE id = ?").get(thId) as
-      | { id: string; state: string }
-      | undefined;
-    if (!thread) throw new ApiError(404, "thread_not_found", `thread '${thId}' does not exist`);
-    if (thread.state !== "open") {
-      throw new ApiError(409, "thread_closed", `thread '${thId}' is ${thread.state}`);
+    const thread = getThreadOr404(db, thId);
+    if (thread.state === "closed") {
+      throw new ApiError(409, "thread_closed", `thread '${thId}' is closed (terminal)`);
     }
     pId = shortId("p");
     const seq = tx(db, () => {
@@ -436,8 +928,8 @@ async function hAdminInject(ctx: RouteCtx): Promise<void> {
         `INSERT INTO posts (id, thread_id, author_kind, author_agent_id, body, seq, created_at)
          VALUES (?, ?, 'root', NULL, ?, ?, ?)`,
       ).run(pId, thId, text, s, nowMs());
-      // owner inject reaches every agent (AC-2: inject must NOT touch thread/workflow state)
-      fanOutInbox(db, pId, s, null);
+      // owner inject reaches every subscriber (AC-2: inject must NOT touch thread/workflow state)
+      fanOutInbox(db, thId, pId, s, null);
       audit(db, {
         actor: "root",
         action: "admin.inject",
@@ -493,12 +985,8 @@ async function hAdminIssueAgent(ctx: RouteCtx): Promise<void> {
   const kind = typeof bodyJson["kind"] === "string" ? bodyJson["kind"] : "opencode";
 
   // validate up front so client mistakes surface as 400 (issueAgent re-validates defensively)
-  if (kind !== "opencode") {
-    throw new ApiError(
-      400,
-      "bad_request",
-      `unsupported kind '${kind}' — MVP supports 'opencode' only`,
-    );
+  if (!(AGENT_KINDS as readonly string[]).includes(kind)) {
+    throw new ApiError(400, "bad_request", `unsupported kind '${kind}' — expected one of ${AGENT_KINDS.join(", ")}`);
   }
   for (const s of scopes) {
     if (!(["thread:read", "thread:create", "thread:write"] as string[]).includes(s)) {
@@ -538,6 +1026,37 @@ async function hAdminListAgents(ctx: RouteCtx): Promise<void> {
   const { db, req, res } = ctx;
   requireRoot(db, req); // read-only listing: not part of the v1.0 audit scope
   sendJson(res, 200, { agents: listAgents(db) });
+}
+
+async function setAgentEnabled(ctx: RouteCtx, enabled: 0 | 1): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const agId = params["id"] ?? "";
+  const action = enabled === 1 ? "admin.enable" : "admin.disable";
+  await auditedWrite(db, () => "root", action, "agent", () => agId, async () => {
+    requireRoot(db, req);
+    const agent = getAgentById(db, agId);
+    if (!agent) throw new ApiError(404, "agent_not_found", `agent '${agId}' does not exist`);
+    tx(db, () => {
+      db.prepare("UPDATE agents SET enabled = ? WHERE id = ?").run(enabled, agId);
+      audit(db, {
+        actor: "root",
+        action,
+        target_type: "agent",
+        target_id: agId,
+        payload: { enabled: enabled === 1 },
+        result: { ok: true },
+      });
+    });
+    sendJson(res, 200, { agent_id: agId, enabled: enabled === 1 });
+  });
+}
+
+function hAdminDisableAgent(ctx: RouteCtx): Promise<void> {
+  return setAgentEnabled(ctx, 0);
+}
+
+function hAdminEnableAgent(ctx: RouteCtx): Promise<void> {
+  return setAgentEnabled(ctx, 1);
 }
 
 async function hAdminAuditQuery(ctx: RouteCtx): Promise<void> {

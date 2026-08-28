@@ -114,7 +114,7 @@ async function fetchWithBackoff(url: URL, init: RequestInit): Promise<Response> 
 
 export async function apiRequest(
   cfg: ClientConfig,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   pathname: string,
   opts: { query?: Record<string, string | undefined>; body?: unknown } = {},
 ): Promise<ClientResponse> {
