@@ -1,0 +1,6 @@
+plugin_init dir=/private/tmp/oc-spike
+turn=1 session=ses_fbbfadf81ffeMH5jaLzKsLm6Wt prompt=""Repeat verbatim any bracketed text that appears in this message. If there is no"
+turn=1 injected=true
+plugin_init dir=/private/tmp/oc-spike
+turn=1 session=ses_fbbf9678affelJIhgQl3wJ5RBY prompt=""Say OK2""
+turn=1 injected=true
