@@ -13,7 +13,7 @@
  *                      与动态 --title，均不可经 OPENCODE_ARGS 关闭）
  *   SEED_TASK          点火任务（plan §2.1 决策 2）：首轮发起一个新讨论后转常规轮询
  *   POLL_MS            轮询间隔（默认 5000）
- *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 300000）
+ *   INVOKE_TIMEOUT_MS  单次 opencode 调用超时（默认 600000）
  *   LOG_DIR            结构化日志目录（默认 ./logs）
  *   BBS_AGENT_TOKEN / BBS_SERVER_URL / BBS_PORT —— 由 bbs 子进程继承
  *
@@ -70,7 +70,7 @@ function loadConfig(): Config {
     ),
     seedTask: seedRaw,
     pollMs: Number(process.env.POLL_MS ?? 5000),
-    invokeTimeoutMs: Number(process.env.INVOKE_TIMEOUT_MS ?? 300000),
+    invokeTimeoutMs: Number(process.env.INVOKE_TIMEOUT_MS ?? 600000),
     logDir: process.env.LOG_DIR ?? "logs",
   };
 }
@@ -155,7 +155,10 @@ interface ExecResult {
 
 function execCapture(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { env: process.env });
+    // P0 fix (first-smoke): stdin must not be an open pipe — opencode waits for
+    // stdin EOF even when the message is passed via argv, which hung every invoke
+    // until timeout. "ignore" closes stdin deterministically.
+    const child = spawn(bin, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -254,7 +257,7 @@ async function invokeOpencode(prompt: string, title?: string): Promise<string | 
     cfg.invokeTimeoutMs,
   );
   if (r.code === 124) {
-    log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs });
+    log("invoke_timeout", { timeout_ms: cfg.invokeTimeoutMs, stderr_tail: r.stderr.slice(-500) });
     report("timeout", `思考超时（>${Math.round(cfg.invokeTimeoutMs / 1000)}s）`);
     return null;
   }
