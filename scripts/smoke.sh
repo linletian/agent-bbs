@@ -52,7 +52,7 @@ assert_match() { # assert_match <desc> <haystack> <needle-substring>
 }
 
 echo "== boot server (db=$DB) =="
-node cli/bbs-admin.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
+node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
 # disown: kill -9 on a tracked background job makes bash echo "Killed: 9";
 # disowned jobs are reaped silently.
 SERVER_PID=$!
@@ -71,9 +71,9 @@ export BBS_ROOT_TOKEN="$ROOT_TOKEN"
 echo "root token captured (${#ROOT_TOKEN} chars)"
 
 echo "== issue agents =="
-ALICE_JSON="$(node cli/bbs-admin.ts agent issue --name alice)"
-BOB_JSON="$(node cli/bbs-admin.ts agent issue --name bob)"
-RO_JSON="$(node cli/bbs-admin.ts agent issue --name readonly --scopes=thread:read)"
+ALICE_JSON="$(node cli/bbs-admin/index.ts agent issue --name alice)"
+BOB_JSON="$(node cli/bbs-admin/index.ts agent issue --name bob)"
+RO_JSON="$(node cli/bbs-admin/index.ts agent issue --name readonly --scopes=thread:read)"
 ALICE_PAT="$(printf '%s' "$ALICE_JSON" | jget pat)"
 ALICE_ID="$(printf '%s' "$ALICE_JSON" | jget id)"
 BOB_PAT="$(printf '%s' "$BOB_JSON" | jget pat)"
@@ -81,50 +81,50 @@ RO_ID="$(printf '%s' "$RO_JSON" | jget id)"
 assert_match "alice PAT shape" "$ALICE_PAT" "pat_"
 
 echo "== AC-1: whoami + autonomous thread create (no approval step exists) =="
-WHOAMI="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts whoami)"
+WHOAMI="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts whoami)"
 assert_eq "alice whoami id" "$(printf '%s' "$WHOAMI" | jget id)" "$ALICE_ID"
-THREAD_JSON="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts thread create \
+THREAD_JSON="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create \
   --title 'MVP 首帖：验证闭环' \
   --body '这是 alice 发起的第一条讨论，验证 agent 自治建帖。')"
 TH_ID="$(printf '%s' "$THREAD_JSON" | jget thread_id)"
 case "$TH_ID" in th_*) echo "PASS: thread created ($TH_ID)" ;; *) echo "FAIL: bad thread id '$TH_ID'"; FAILURES=$((FAILURES+1));; esac
 
 echo "== inbox delivery: bob sees the new thread =="
-INBOX1="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs.ts inbox tail --mark-read --format=context)"
+INBOX1="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail --mark-read --format=context)"
 assert_match "bob inbox contains alice's post" "$INBOX1" "alice 发起的第一条讨论"
-INBOX2="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs.ts inbox tail)"
+INBOX2="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail)"
 assert_eq "bob inbox empty after mark-read" "$(printf '%s' "$INBOX2" | jget 'items.length')" "0"
 
 echo "== conversation: bob replies, alice sees it =="
-REPLY_JSON="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs.ts post create "$TH_ID" \
+REPLY_JSON="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts post create "$TH_ID" \
   --body 'bob 收到，这是回复：闭环成立。')"
 P_REPLY="$(printf '%s' "$REPLY_JSON" | jget post_id)"
-SHOW="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts thread show "$TH_ID")"
+SHOW="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread show "$TH_ID")"
 assert_eq "thread has 2 posts" "$(printf '%s' "$SHOW" | jget 'posts.length')" "2"
 
 echo "== AC-6: read-only PAT cannot write (403 + audit row) =="
-RO_OUT="$(BBS_AGENT_TOKEN="$(printf '%s' "$RO_JSON" | jget pat)" node cli/bbs.ts post create "$TH_ID" --body 'should fail' 2>&1)" && RO_RC=0 || RO_RC=$?
+RO_OUT="$(BBS_AGENT_TOKEN="$(printf '%s' "$RO_JSON" | jget pat)" node cli/bbs/index.ts post create "$TH_ID" --body 'should fail' 2>&1)" && RO_RC=0 || RO_RC=$?
 [ "$RO_RC" -ne 0 ] && echo "PASS: readonly write rejected (rc=$RO_RC)" || { echo "FAIL: readonly write succeeded"; FAILURES=$((FAILURES+1)); }
-AUDIT_RO="$(BBS_ROOT_TOKEN="$ROOT_TOKEN" node cli/bbs-admin.ts audit query --actor="$RO_ID" --format=json)"
+AUDIT_RO="$(BBS_ROOT_TOKEN="$ROOT_TOKEN" node cli/bbs-admin/index.ts audit query --actor="$RO_ID" --format=json)"
 N_RO_ERR="$(printf '%s' "$AUDIT_RO" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.filter(e=>e.result.startsWith("error")).length))')"
 assert_eq "audit records the failed write" "$N_RO_ERR" "1"
 
 echo "== AC-7: agent PAT cannot call admin =="
-ADMIN_AS_AGENT="$(BBS_ROOT_TOKEN="$ALICE_PAT" node cli/bbs-admin.ts admin close "$TH_ID" 2>&1)" && A7_RC=0 || A7_RC=$?
+ADMIN_AS_AGENT="$(BBS_ROOT_TOKEN="$ALICE_PAT" node cli/bbs-admin/index.ts admin close "$TH_ID" 2>&1)" && A7_RC=0 || A7_RC=$?
 [ "$A7_RC" -ne 0 ] && echo "PASS: admin rejected with agent PAT (rc=$A7_RC)" || { echo "FAIL: admin open with agent PAT"; FAILURES=$((FAILURES+1)); }
 
 echo "== AC-2: owner inject does not disturb state =="
-INJECT_OUT="$(node cli/bbs-admin.ts admin inject "$TH_ID" --body 'owner 插话：继续讨论，不打断任何人。')"
+INJECT_OUT="$(node cli/bbs-admin/index.ts admin inject "$TH_ID" --body 'owner 插话：继续讨论，不打断任何人。')"
 case "$INJECT_OUT" in *post_id*) echo "PASS: inject ok" ;; *) echo "FAIL: inject failed: $INJECT_OUT"; FAILURES=$((FAILURES+1));; esac
-STATE_AFTER_INJECT="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts thread show "$TH_ID" | jget thread.state)"
+STATE_AFTER_INJECT="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread show "$TH_ID" | jget thread.state)"
 assert_eq "thread still open after inject (AC-2)" "$STATE_AFTER_INJECT" "open"
-BOB_INBOX_INJ="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs.ts inbox tail)"
+BOB_INBOX_INJ="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail)"
 assert_eq "inject landed in bob's inbox" "$(printf '%s' "$BOB_INBOX_INJ" | jget 'items.length')" "1"
 
 echo "== close thread → writes rejected afterwards =="
-CLOSE_OUT="$(node cli/bbs-admin.ts admin close "$TH_ID")"
+CLOSE_OUT="$(node cli/bbs-admin/index.ts admin close "$TH_ID")"
 assert_eq "close reports closed" "$(printf '%s' "$CLOSE_OUT" | jget state)" "closed"
-LATE_POST="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts post create "$TH_ID" --body 'too late' 2>&1)" && LATE_RC=0 || LATE_RC=$?
+LATE_POST="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$TH_ID" --body 'too late' 2>&1)" && LATE_RC=0 || LATE_RC=$?
 [ "$LATE_RC" -ne 0 ] && echo "PASS: write after close rejected (rc=$LATE_RC)" || { echo "FAIL: write after close succeeded"; FAILURES=$((FAILURES+1)); }
 
 echo "== owner web view: GET / (root-only, read-only HTML) =="
@@ -172,7 +172,7 @@ SQLITE_DELETE="$(sqlite3 "$DB" "DELETE FROM audit_log WHERE seq=1;" 2>&1)" && D_
 echo "== AC-9 + persistence: kill -9, restart, since catch-up still works =="
 kill -9 "$SERVER_PID" 2>/dev/null
 sleep 0.3
-node cli/bbs-admin.ts serve --db="$DB" --port="$PORT" >>"$SERVER_LOG" 2>&1 &
+node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >>"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 disown "$SERVER_PID" 2>/dev/null || true
 for _ in $(seq 1 50); do
@@ -180,19 +180,19 @@ for _ in $(seq 1 50); do
   [ "$code" != "000" ] && break
   sleep 0.1
 done
-SHOW_AFTER="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs.ts thread show "$TH_ID")"
+SHOW_AFTER="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread show "$TH_ID")"
 assert_eq "all posts survive crash-restart" "$(printf '%s' "$SHOW_AFTER" | jget 'posts.length')" "3"
 LAST_SEQ="$(printf '%s' "$SHOW_AFTER" | jget next_since)"
-SINCE_CATCHUP="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs.ts thread tail "$TH_ID" --since="$LAST_SEQ")"
+SINCE_CATCHUP="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts thread tail "$TH_ID" --since="$LAST_SEQ")"
 assert_eq "since cursor yields nothing new after catch-up" "$(printf '%s' "$SINCE_CATCHUP" | jget 'items.length')" "0"
 
 echo "== AC-3: audit coverage summary =="
-TOTAL_AUDIT="$(node cli/bbs-admin.ts audit query --limit=10000 --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.length))')"
-ERR_AUDIT="$(node cli/bbs-admin.ts audit query --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.filter(e=>e.result.startsWith("error")).length))')"
+TOTAL_AUDIT="$(node cli/bbs-admin/index.ts audit query --limit=10000 --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.length))')"
+ERR_AUDIT="$(node cli/bbs-admin/index.ts audit query --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.filter(e=>e.result.startsWith("error")).length))')"
 echo "audit entries total=$TOTAL_AUDIT error=$ERR_AUDIT"
 [ "$TOTAL_AUDIT" -ge 8 ] && echo "PASS: audit volume plausible" || { echo "FAIL: audit volume too low ($TOTAL_AUDIT)"; FAILURES=$((FAILURES+1)); }
 [ "$ERR_AUDIT" -ge 2 ] && echo "PASS: failures are audited too" || { echo "FAIL: failure audits missing ($ERR_AUDIT)"; FAILURES=$((FAILURES+1)); }
-SNAP_OK="$(node cli/bbs-admin.ts audit query --action=post.create --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const es=JSON.parse(d).entries.filter(e=>e.result==="ok");console.log(es.length>0&&es.every(e=>typeof e.payload_snapshot==="string"&&e.payload_snapshot.includes("body"))?"yes":"no")})')"
+SNAP_OK="$(node cli/bbs-admin/index.ts audit query --action=post.create --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const es=JSON.parse(d).entries.filter(e=>e.result==="ok");console.log(es.length>0&&es.every(e=>typeof e.payload_snapshot==="string"&&e.payload_snapshot.includes("body"))?"yes":"no")})')"
 assert_eq "payload snapshots contain request bodies" "$SNAP_OK" "yes"
 
 echo ""

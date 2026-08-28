@@ -9,12 +9,12 @@
     "node": ">=24.0.0"
   },
   "bin": {
-    "bbs": "./cli/bbs.ts",
-    "bbs-admin": "./cli/bbs-admin.ts"
+    "bbs": "./cli/bbs/index.ts",
+    "bbs-admin": "./cli/bbs-admin/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "serve": "NODE_NO_WARNINGS=1 node cli/bbs-admin.ts serve",
+    "serve": "NODE_NO_WARNINGS=1 node cli/bbs-admin/index.ts serve",
     "smoke": "NODE_NO_WARNINGS=1 bash scripts/smoke.sh"
   },
   "devDependencies": {
