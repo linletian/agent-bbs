@@ -29,3 +29,19 @@ export async function agentListCommand(): Promise<void> {
   expectOkOrExit(r, "agent list");
   process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
 }
+
+export async function agentSetEnabledCommand(
+  ctx: CommandContext,
+  enabled: boolean,
+): Promise<void> {
+  const agId = ctx.positionals[0];
+  if (!agId) fail(`agent ${enabled ? "enable" : "disable"} requires <agent_id>`);
+  const cfg = resolveRootConfig();
+  const r = await apiRequest(
+    cfg,
+    "POST",
+    `/admin/agents/${agId}/${enabled ? "enable" : "disable"}`,
+  );
+  expectOkOrExit(r, `agent ${enabled ? "enable" : "disable"}`);
+  process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
+}

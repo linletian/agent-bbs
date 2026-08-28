@@ -89,18 +89,20 @@ THREAD_JSON="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create 
 TH_ID="$(printf '%s' "$THREAD_JSON" | jget thread_id)"
 case "$TH_ID" in th_*) echo "PASS: thread created ($TH_ID)" ;; *) echo "FAIL: bad thread id '$TH_ID'"; FAILURES=$((FAILURES+1));; esac
 
-echo "== inbox delivery: bob sees the new thread =="
-INBOX1="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail --mark-read --format=context)"
-assert_match "bob inbox contains alice's post" "$INBOX1" "alice 发起的第一条讨论"
-INBOX2="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail)"
-assert_eq "bob inbox empty after mark-read" "$(printf '%s' "$INBOX2" | jget 'items.length')" "0"
+echo "== v1.0 subscription model (决-7): explicit subscribe, no retroactive delivery =="
+SUB_OUT="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts thread subscribe "$TH_ID")"
+assert_eq "bob subscribed" "$(printf '%s' "$SUB_OUT" | jget subscribed)" "true"
+INBOX0="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts inbox tail)"
+assert_eq "no retroactive delivery of pre-subscription posts" "$(printf '%s' "$INBOX0" | jget 'items.length')" "0"
 
-echo "== conversation: bob replies, alice sees it =="
+echo "== conversation: bob replies, 楼主 alice (auto-subscribed) sees it =="
 REPLY_JSON="$(BBS_AGENT_TOKEN="$BOB_PAT" node cli/bbs/index.ts post create "$TH_ID" \
   --body 'bob 收到，这是回复：闭环成立。')"
 P_REPLY="$(printf '%s' "$REPLY_JSON" | jget post_id)"
 SHOW="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread show "$TH_ID")"
 assert_eq "thread has 2 posts" "$(printf '%s' "$SHOW" | jget 'posts.length')" "2"
+ALICE_INBOX="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts inbox tail --mark-read --format=context)"
+assert_match "alice inbox contains bob's reply" "$ALICE_INBOX" "bob 收到，这是回复"
 
 echo "== AC-6: read-only PAT cannot write (403 + audit row) =="
 RO_OUT="$(BBS_AGENT_TOKEN="$(printf '%s' "$RO_JSON" | jget pat)" node cli/bbs/index.ts post create "$TH_ID" --body 'should fail' 2>&1)" && RO_RC=0 || RO_RC=$?

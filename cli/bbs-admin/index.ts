@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import { fail, parseArgs, USAGE, type CommandContext } from "./shared.ts";
 import { serveCommand, serveStatusCommand } from "./commands/serve.ts";
-import { agentIssueCommand, agentListCommand } from "./commands/agent.ts";
+import {
+  agentIssueCommand,
+  agentListCommand,
+  agentSetEnabledCommand,
+} from "./commands/agent.ts";
 import { adminCloseCommand, adminInjectCommand } from "./commands/admin.ts";
 import { auditQueryCommand } from "./commands/audit.ts";
+import { dbRebuildCommand } from "./commands/db.ts";
 
 async function main(): Promise<void> {
   const [, , sub, rawAction, ...rawRest] = process.argv;
@@ -29,6 +34,15 @@ async function main(): Promise<void> {
       return;
     case "agent list":
       await agentListCommand();
+      return;
+    case "agent enable":
+      await agentSetEnabledCommand(ctx, true);
+      return;
+    case "agent disable":
+      await agentSetEnabledCommand(ctx, false);
+      return;
+    case "db rebuild":
+      dbRebuildCommand(ctx);
       return;
     case "admin inject":
       await adminInjectCommand(ctx);

@@ -9,6 +9,7 @@ import { threadCommand } from "./commands/thread.ts";
 import { postCommand } from "./commands/post.ts";
 import { inboxCommand } from "./commands/inbox.ts";
 import { whoamiCommand } from "./commands/whoami.ts";
+import { workflowCommand } from "./commands/workflow.ts";
 
 async function main(): Promise<void> {
   const [, , sub, ...rest] = process.argv;
@@ -30,6 +31,9 @@ async function main(): Promise<void> {
       return;
     case "inbox":
       await inboxCommand(ctx);
+      return;
+    case "workflow":
+      await workflowCommand(ctx);
       return;
     case "whoami":
       await whoamiCommand(ctx);
