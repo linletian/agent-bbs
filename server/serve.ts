@@ -7,6 +7,8 @@ import { openDatabase } from "./db.ts";
 import { bootstrapOwner } from "./auth.ts";
 import { routeRequest } from "./routes.ts";
 import { noteRequest } from "./statusboard.ts";
+import { runSeeds } from "./seeds.ts";
+import { recoverWorkflowRuns, resumeEngine } from "./engine.ts";
 
 export interface ServeOptions {
   dbPath: string;
@@ -26,6 +28,16 @@ export function pidFilePath(dbPath: string): string {
 export async function serve(opts: ServeOptions): Promise<void> {
   const db = openDatabase(opts.dbPath);
   const rootToken = bootstrapOwner(db);
+  const seeded = runSeeds(db);
+  if (seeded > 0) {
+    console.log(`ts=${new Date().toISOString()} msg="seeds applied" rows=${seeded}`);
+  }
+  const recovered = recoverWorkflowRuns(db);
+  if (recovered.pendingRuns > 0 || recovered.pendingSteps > 0) {
+    console.log(
+      `ts=${new Date().toISOString()} msg="workflow recovery" pending_runs=${recovered.pendingRuns} pending_steps=${recovered.pendingSteps}`,
+    );
+  }
 
   if (rootToken) {
     // OUTPUT CONTRACT: scripts/smoke.sh extracts the root token via
@@ -76,6 +88,7 @@ export async function serve(opts: ServeOptions): Promise<void> {
   console.log(
     `ts=${new Date().toISOString()} msg="bbs serving" url=http://${opts.host}:${opts.port} db=${path.resolve(opts.dbPath)}`,
   );
+  resumeEngine(db); // start draining any recovered runs
 
   // Dashboard URL. The plaintext token is only ever composed into this URL when
   // this process actually holds it (first-boot generation, --token or
