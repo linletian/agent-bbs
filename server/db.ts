@@ -5,7 +5,7 @@ import path from "node:path";
 export type Database = DatabaseSync;
 
 export const APPLICATION_ID = 0x61676262; // "agbb"
-export const USER_VERSION = 1;
+export const USER_VERSION = 2;
 const MIN_SQLITE_VERSION = [3, 40] as const;
 
 const SCHEMA_DIR = path.resolve(import.meta.dirname, "../schema");
@@ -17,8 +17,13 @@ const REQUIRED_TABLES = [
   "audit_log",
   "event_seq",
   "posts",
+  "roles",
   "singleton_state",
+  "step_runs",
+  "thread_subscriptions",
   "threads",
+  "workflow_runs",
+  "workflows",
 ] as const;
 
 const REQUIRED_TRIGGERS = ["audit_log_no_delete", "audit_log_no_update"] as const;
@@ -99,7 +104,8 @@ function validateExisting(db: Database, dbPath: string): void {
   if (uv.user_version !== USER_VERSION) {
     throw new Error(
       `refusing to open '${dbPath}': schema version mismatch ` +
-        `(expected ${USER_VERSION}, got ${uv.user_version}) — migration not supported in MVP, rebuild the database`,
+        `(expected ${USER_VERSION}, got ${uv.user_version}) — no in-place migration in v1.0; ` +
+        `run 'bbs-admin db rebuild' (keeps the old file as <db>.v${uv.user_version}.bak)`,
     );
   }
   for (const t of REQUIRED_TABLES) {
