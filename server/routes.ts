@@ -11,6 +11,7 @@ import {
   type Scope,
 } from "./auth.ts";
 import { audit, queryAudit } from "./audit.ts";
+import { enforceRateLimit } from "./rate-limit.ts";
 import { nextSeq } from "./seq.ts";
 import { ApiError, bearerToken, readJsonBody, sendHtml, sendJson, tx, nowMs } from "./http.ts";
 import { reportAction, reportPollHeartbeat, snapshot } from "./statusboard.ts";
@@ -215,6 +216,7 @@ export async function routeRequest(
   }
 
   try {
+    enforceRateLimit(db, req, res, pathName);
     await matched.handler({ db, req, res, params: matched.params, url });
   } catch (e) {
     if (e instanceof ApiError) {
