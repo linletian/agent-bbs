@@ -5,6 +5,7 @@ export const SCOPES = [
   "thread:read",
   "thread:create",
   "thread:write",
+  "workflow:trigger",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 

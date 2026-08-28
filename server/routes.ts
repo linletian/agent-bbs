@@ -7,6 +7,7 @@ import {
   hasScope,
   issueAgent,
   listAgents,
+  SCOPES,
   verifyRootToken,
   AGENT_KINDS,
   type AgentRow,
@@ -17,6 +18,7 @@ import { enforceRateLimit } from "./rate-limit.ts";
 import { nextSeq } from "./seq.ts";
 import { ApiError, bearerToken, readJsonBody, sendHtml, sendJson, tx, nowMs } from "./http.ts";
 import { reportAction, reportPollHeartbeat, snapshot } from "./statusboard.ts";
+import { cancelRun, parseDag, recoverWorkflowRuns, resumeEngine, resumeSkippedSteps } from "./engine.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -270,6 +272,87 @@ function bannedAgentIds(thread: ThreadRow): string[] {
   }
 }
 
+// ---------------------------------------------------------------------------
+// workflow trigger core (Q3 idempotency; 决-9 trigger scope; 决-11 attach semantics)
+// ---------------------------------------------------------------------------
+
+interface WorkflowRow {
+  id: string;
+  name: string;
+  version: number;
+  dag_json: string;
+  built_in: number;
+}
+
+/**
+ * Create a run row for `workflowId` on `threadId` and kick the engine.
+ * Duplicate idempotency keys return the existing run (201 vs 200 distinguishes).
+ */
+function triggerWorkflowRun(
+  db: Database,
+  threadId: string,
+  workflowId: string,
+  idempotencyKey: string,
+  ctxPayload: Record<string, unknown>,
+): { runId: string; created: boolean; state: string } {
+  const wf = db.prepare("SELECT id, dag_json FROM workflows WHERE id = ?").get(workflowId) as
+    | WorkflowRow
+    | undefined;
+  if (!wf) throw new ApiError(404, "workflow_not_found", `workflow '${workflowId}' does not exist`);
+  parseDag(wf.dag_json); // validate up front so client mistakes are 400s
+  const existing = db
+    .prepare("SELECT id, state FROM workflow_runs WHERE idempotency_key = ?")
+    .get(idempotencyKey) as { id: string; state: string } | undefined;
+  if (existing) return { runId: existing.id, created: false, state: existing.state };
+  const runId = `wr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const s = tx(db, () => {
+    const seq = nextSeq(db);
+    db.prepare(
+      `INSERT INTO workflow_runs (id, thread_id, workflow_id, state, ctx_json, idempotency_key, seq, created_at)
+       VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
+    ).run(runId, threadId, workflowId, JSON.stringify(ctxPayload), idempotencyKey, seq, nowMs());
+    audit(db, {
+      actor: typeof ctxPayload["actor"] === "string" ? ctxPayload["actor"] : "root",
+      action: "workflow.run",
+      target_type: "workflow_run",
+      target_id: runId,
+      payload: { thread_id: threadId, workflow_id: workflowId, idempotency_key: idempotencyKey, trigger: ctxPayload["trigger"] },
+      result: { ok: true },
+    });
+    return seq;
+  });
+  void s;
+  resumeEngine(db);
+  return { runId, created: true, state: "pending" };
+}
+
+/** Fire on_post_create workflows for a thread (agent/root posts only — 决-9). */
+function fireOnPostCreate(db: Database, threadId: string, postId: string, authorKind: string): void {
+  if (authorKind === "role_instance") return; // anti self-excitation (决-9)
+  const thread = db
+    .prepare("SELECT workflow_id FROM threads WHERE id = ?")
+    .get(threadId) as { workflow_id: string | null } | undefined;
+  if (!thread?.workflow_id) return;
+  const wf = db
+    .prepare("SELECT dag_json FROM workflows WHERE id = ?")
+    .get(thread.workflow_id) as { dag_json: string } | undefined;
+  if (!wf) return;
+  let dag: { trigger?: string[] };
+  try {
+    dag = JSON.parse(wf.dag_json) as { trigger?: string[] };
+  } catch {
+    return;
+  }
+  if (!dag.trigger?.includes("on_post_create")) return;
+  triggerWorkflowRun(
+    db,
+    threadId,
+    thread.workflow_id,
+    `onpost:${postId}:${thread.workflow_id}`,
+    { trigger: "on_post_create", post_id: postId },
+  );
+}
+
 /**
  * Wrap a write handler so client-caused failures land in the audit trail
  * (requirements.md §0.3 / AC-3 / AC-6: failed operations are audited too).
@@ -356,6 +439,30 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
     handler: hAdminEnableAgent,
   },
   { method: "GET", pattern: /^\/admin\/audit$/, handler: hAdminAuditQuery },
+  { method: "GET", pattern: /^\/admin\/workflows$/, handler: hAdminListWorkflows },
+  { method: "GET", pattern: /^\/admin\/roles$/, handler: hAdminListRoles },
+  {
+    method: "GET",
+    // run ids are hex shortIds, but seeded workflow/role ids contain readable
+    // names (wf_review_panel) — charset [a-z0-9_.-] covers both
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)$/,
+    handler: hAdminGetRun,
+  },
+  {
+    method: "POST",
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)\/cancel$/,
+    handler: hAdminCancelRun,
+  },
+  {
+    method: "POST",
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)\/resume$/,
+    handler: hAdminResumeRun,
+  },
+  {
+    method: "POST",
+    pattern: /^\/workflows\/(?<id>wf_[a-z0-9_.-]+)\/runs$/,
+    handler: hTriggerRun,
+  },
   { method: "POST", pattern: /^\/status\/report$/, handler: hStatusReport },
   { method: "GET", pattern: /^\/dashboard$/, handler: hDashboardPage },
   { method: "GET", pattern: /^\/dashboard\/data$/, handler: hDashboardData },
@@ -423,14 +530,22 @@ async function hCreateThread(ctx: RouteCtx): Promise<void> {
     if (schemaJson !== null && schemaJson.length > 65536) {
       throw new ApiError(400, "bad_request", "'schema_json' exceeds 65536 characters");
     }
+    const createWorkflowId =
+      typeof body["workflow_id"] === "string" && body["workflow_id"] ? body["workflow_id"] : null;
+    if (createWorkflowId !== null) {
+      const wfExists = db.prepare("SELECT id FROM workflows WHERE id = ?").get(createWorkflowId);
+      if (!wfExists) {
+        throw new ApiError(404, "workflow_not_found", `workflow '${createWorkflowId}' does not exist`);
+      }
+    }
     thId = shortId("th");
     const pId = shortId("p");
     const seq = tx(db, () => {
       const ts = nowMs();
       db.prepare(
-        `INSERT INTO threads (id, owner_agent_id, title, state, schema_json, created_at)
-         VALUES (?, ?, ?, 'open', ?, ?)`,
-      ).run(thId, agent.id, title, schemaJson, ts);
+        `INSERT INTO threads (id, owner_agent_id, title, state, workflow_id, schema_json, created_at)
+         VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+      ).run(thId, agent.id, title, createWorkflowId, schemaJson, ts);
       const s = nextSeq(db);
       db.prepare(
         `INSERT INTO posts (id, thread_id, author_kind, author_agent_id, body, seq, created_at)
@@ -452,6 +567,18 @@ async function hCreateThread(ctx: RouteCtx): Promise<void> {
       return s;
     });
     sendJson(res, 201, { thread_id: thId, post_id: pId, seq });
+    // on_thread_create trigger fires after the response is sent (自治: create never blocks)
+    if (typeof body["workflow_id"] === "string" && body["workflow_id"]) {
+      const wfId = body["workflow_id"];
+      try {
+        triggerWorkflowRun(db, thId, wfId, `onthread:${thId}:${wfId}`, {
+          actor: agent.id,
+          trigger: "on_thread_create",
+        });
+      } catch {
+        /* bad workflow ref must not fail the thread create; audit already recorded */
+      }
+    }
   });
 }
 
@@ -534,6 +661,7 @@ async function hCreatePost(ctx: RouteCtx): Promise<void> {
       return s;
     });
     sendJson(res, 201, { post_id: pId, seq, schema_warning: schemaWarning });
+    fireOnPostCreate(db, thId, pId, "agent");
   });
 }
 
@@ -937,6 +1065,7 @@ async function hAdminInject(ctx: RouteCtx): Promise<void> {
       return s;
     });
     sendJson(res, 201, { post_id: pId, seq });
+    fireOnPostCreate(db, thId, pId, "root"); // owner inject counts as a trigger post (决-9 scope)
   });
 }
 
@@ -985,7 +1114,7 @@ async function hAdminIssueAgent(ctx: RouteCtx): Promise<void> {
     throw new ApiError(400, "bad_request", `unsupported kind '${kind}' — expected one of ${AGENT_KINDS.join(", ")}`);
   }
   for (const s of scopes) {
-    if (!(["thread:read", "thread:create", "thread:write"] as string[]).includes(s)) {
+    if (!(SCOPES as readonly string[]).includes(s)) {
       throw new ApiError(400, "bad_request", `unknown scope '${s}'`);
     }
   }
@@ -1022,6 +1151,153 @@ async function hAdminListAgents(ctx: RouteCtx): Promise<void> {
   const { db, req, res } = ctx;
   requireRoot(db, req); // read-only listing: not part of the v1.0 audit scope
   sendJson(res, 200, { agents: listAgents(db) });
+}
+
+// ---------------------------------------------------------------------------
+// workflow run routes (manual trigger: scope workflow:trigger; admin ops: root only)
+// ---------------------------------------------------------------------------
+
+async function hTriggerRun(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const wfId = params["id"] ?? "";
+  let actor = "unknown";
+  let runIdOut = "unresolved";
+  await auditedWrite(db, () => actor, "workflow.run", "workflow_run", () => runIdOut, async () => {
+    const agent = requireAgent(db, req);
+    actor = agent.id;
+    requireScope(agent, "workflow:trigger");
+    const body = await readJsonBody(req);
+    const key = requireString(body, "idempotency_key", 128);
+    const thId = requireString(body, "thread_id", 64);
+    const thread = getThreadOr404(db, thId);
+    if (thread.state === "closed") {
+      throw new ApiError(409, "thread_closed", `thread '${thId}' is closed (terminal)`);
+    }
+    const out = triggerWorkflowRun(db, thId, wfId, key, {
+      actor: agent.id,
+      trigger: "manual",
+    });
+    runIdOut = out.runId;
+    sendJson(res, out.created ? 201 : 200, out);
+  });
+}
+
+async function hAdminListWorkflows(ctx: RouteCtx): Promise<void> {
+  const { db, req, res } = ctx;
+  requireRoot(db, req);
+  const rows = db
+    .prepare("SELECT id, name, version, dag_json, built_in, created_at FROM workflows ORDER BY id ASC")
+    .all() as unknown as Array<WorkflowRow & { created_at: number }>;
+  sendJson(res, 200, {
+    workflows: rows.map((w) => ({ ...w, dag: JSON.parse(w.dag_json), dag_json: undefined })),
+  });
+}
+
+async function hAdminListRoles(ctx: RouteCtx): Promise<void> {
+  const { db, req, res } = ctx;
+  requireRoot(db, req);
+  const rows = db
+    .prepare("SELECT id, name, system_prompt, preferred_kinds, built_in, created_at FROM roles ORDER BY id ASC")
+    .all() as unknown as Array<{
+    id: string;
+    name: string;
+    system_prompt: string;
+    preferred_kinds: string;
+    built_in: number;
+    created_at: number;
+  }>;
+  sendJson(res, 200, {
+    roles: rows.map((r) => ({
+      ...r,
+      preferred_kinds: JSON.parse(r.preferred_kinds) as string[],
+    })),
+  });
+}
+
+interface StepRunRow {
+  id: string;
+  run_id: string;
+  step_id: string;
+  state: string;
+  input_json: string;
+  output_json: string | null;
+  error: string | null;
+  seq: number;
+}
+
+async function hAdminGetRun(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  requireRoot(db, req);
+  const runId = params["id"] ?? "";
+  const run = db
+    .prepare("SELECT id, thread_id, workflow_id, state, ctx_json, idempotency_key, seq, created_at FROM workflow_runs WHERE id = ?")
+    .get(runId);
+  if (!run) throw new ApiError(404, "run_not_found", `workflow run '${runId}' does not exist`);
+  const steps = db
+    .prepare("SELECT id, run_id, step_id, state, input_json, output_json, error, seq FROM step_runs WHERE run_id = ? ORDER BY seq ASC")
+    .all(runId) as unknown as StepRunRow[];
+  sendJson(res, 200, { run, steps });
+}
+
+async function hAdminCancelRun(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const runId = params["id"] ?? "";
+  await auditedWrite(db, () => "root", "admin.cancel", "workflow_run", () => runId, async () => {
+    requireRoot(db, req);
+    const out = cancelRun(db, runId);
+    audit(db, {
+      actor: "root",
+      action: "admin.cancel",
+      target_type: "workflow_run",
+      target_id: runId,
+      payload: out,
+      result: { ok: true },
+    });
+    sendJson(res, 200, { run_id: runId, ...out });
+  });
+}
+
+async function hAdminResumeRun(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const runId = params["id"] ?? "";
+  await auditedWrite(db, () => "root", "workflow.resume", "workflow_run", () => runId, async () => {
+    requireRoot(db, req);
+    const body = await readJsonBody(req);
+    if (body["force"] !== true) {
+      throw new ApiError(
+        400,
+        "force_required",
+        "resume re-runs non-idempotent steps — send {\"force\":true} to confirm",
+      );
+    }
+    const run = db.prepare("SELECT state FROM workflow_runs WHERE id = ?").get(runId) as
+      | { state: string }
+      | undefined;
+    if (!run) throw new ApiError(404, "run_not_found", `workflow run '${runId}' does not exist`);
+    if (run.state !== "running" && run.state !== "pending") {
+      // post-recovery runs settle to succeeded/failed with skipped steps waiting;
+      // resuming one re-opens it (engine settles again after the requeued steps run)
+      const hasSkipped = db
+        .prepare("SELECT COUNT(*) AS n FROM step_runs WHERE run_id = ? AND state = 'skipped'")
+        .get(runId) as { n: number };
+      if (hasSkipped.n === 0) {
+        throw new ApiError(409, "run_not_resumable", `run '${runId}' is ${run.state} with no skipped steps`);
+      }
+      tx(db, () => {
+        db.prepare("UPDATE workflow_runs SET state = 'running' WHERE id = ?").run(runId);
+      });
+    }
+    const requeued = resumeSkippedSteps(db, runId);
+    audit(db, {
+      actor: "root",
+      action: "workflow.resume",
+      target_type: "workflow_run",
+      target_id: runId,
+      payload: { force: true, requeued },
+      result: { ok: true },
+    });
+    sendJson(res, 200, { run_id: runId, requeued });
+  });
 }
 
 async function setAgentEnabled(ctx: RouteCtx, enabled: 0 | 1): Promise<void> {

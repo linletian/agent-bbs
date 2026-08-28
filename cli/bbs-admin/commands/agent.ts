@@ -5,7 +5,7 @@ export async function agentIssueCommand(ctx: CommandContext): Promise<void> {
   const name = ctx.flags["name"] ?? ctx.flags["display-name"];
   if (!name) fail("agent issue requires --name");
   const cfg = resolveRootConfig();
-  const scopes = ctx.flags["scopes"] ?? "thread:read,thread:create,thread:write";
+  const scopes = ctx.flags["scopes"] ?? "thread:read,thread:create,thread:write,workflow:trigger";
   const r = await apiRequest(cfg, "POST", "/admin/agents", {
     body: {
       display_name: name,
@@ -43,5 +43,42 @@ export async function agentSetEnabledCommand(
     `/admin/agents/${agId}/${enabled ? "enable" : "disable"}`,
   );
   expectOkOrExit(r, `agent ${enabled ? "enable" : "disable"}`);
+  process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
+}
+
+export async function workflowListCommand(): Promise<void> {
+  const cfg = resolveRootConfig();
+  const r = await apiRequest(cfg, "GET", "/admin/workflows");
+  expectOkOrExit(r, "workflow list");
+  process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
+}
+
+export async function roleListCommand(): Promise<void> {
+  const cfg = resolveRootConfig();
+  const r = await apiRequest(cfg, "GET", "/admin/roles");
+  expectOkOrExit(r, "role list");
+  process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
+}
+
+export async function runCancelCommand(ctx: CommandContext): Promise<void> {
+  const runId = ctx.positionals[0];
+  if (!runId) fail("workflow cancel requires <run_id>");
+  const cfg = resolveRootConfig();
+  const r = await apiRequest(cfg, "POST", `/admin/workflow-runs/${runId}/cancel`);
+  expectOkOrExit(r, "workflow cancel");
+  process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
+}
+
+export async function runResumeCommand(ctx: CommandContext): Promise<void> {
+  const runId = ctx.positionals[0];
+  if (!runId) fail("workflow run resume requires <run_id> --force");
+  if (ctx.flags["force"] !== "true") {
+    fail("resume re-runs non-idempotent steps — pass --force to confirm");
+  }
+  const cfg = resolveRootConfig();
+  const r = await apiRequest(cfg, "POST", `/admin/workflow-runs/${runId}/resume`, {
+    body: { force: true },
+  });
+  expectOkOrExit(r, "workflow run resume");
   process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
 }
