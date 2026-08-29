@@ -229,6 +229,20 @@ WR_CANCEL_ROOT="$(node cli/bbs-admin/index.ts workflow cancel "$(printf '%s' "$W
 CASE_DONE="$(printf '%s' "$WR_CANCEL_ROOT" | jget cancelled)"
 [ "$CASE_DONE" = "false" ] && echo "PASS: cancel of settled run is a no-op (cancelled=false)" || { echo "FAIL: settled-run cancel returned $CASE_DONE"; FAILURES=$((FAILURES+1)); }
 
+echo "== M4: backup / export / SSE minimal assertions =="
+BK_OUT="$(node cli/bbs-admin/index.ts backup --out="$TMP/bbs-smoke-snap.db" 2>/dev/null)"
+assert_eq "backup reports 201 with bytes" "$(printf '%s' "$BK_OUT" | jget bytes | awk '{print ($1>0)?"yes":"no"}')" "yes"
+SNAP_OK2="$(node -e "const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true});const a=db.prepare('PRAGMA application_id').get().application_id;const u=db.prepare('PRAGMA user_version').get().user_version;console.log(a===1634165346&&u===2?'yes':'no')" "$TMP/bbs-smoke-snap.db" 2>/dev/null)"
+assert_eq "backup snapshot opens with valid ownership (AC-8)" "$SNAP_OK2" "yes"
+EX_OUT="$(node cli/bbs-admin/index.ts export thread "$TH_ID" --out="$TMP/bbs-smoke-export.md" 2>/dev/null)"
+EX_HEAD="$(head -1 "$TMP/bbs-smoke-export.md")"
+case "$EX_HEAD" in "# "*) echo "PASS: export text starts with thread title" ;; *) echo "FAIL: export head '$EX_HEAD'"; FAILURES=$((FAILURES+1));; esac
+SSE_OUT="$(curl -s -N --max-time 2 -H "Authorization: Bearer $ALICE_PAT" "$BASE/threads/$TH_ID/stream?since=0" 2>/dev/null)"
+SSE_N="$(printf '%s' "$SSE_OUT" | grep -c '^event: post')"
+[ "$SSE_N" -ge 1 ] && echo "PASS: SSE streams backlog posts ($SSE_N events)" || { echo "FAIL: SSE got $SSE_N events"; FAILURES=$((FAILURES+1)); }
+SSE_401="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/threads/$TH_ID/stream")"
+assert_eq "SSE without token is 401" "$SSE_401" "401"
+
 echo ""
 echo "=========================================="
 if [ "$FAILURES" -eq 0 ]; then
