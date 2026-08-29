@@ -9,6 +9,7 @@ import { routeRequest } from "./routes.ts";
 import { noteRequest } from "./statusboard.ts";
 import { runSeeds } from "./seeds.ts";
 import { recoverWorkflowRuns, resumeEngine } from "./engine.ts";
+import { closeAllStreams } from "./sse.ts";
 
 export interface ServeOptions {
   dbPath: string;
@@ -27,6 +28,8 @@ export function pidFilePath(dbPath: string): string {
 
 export async function serve(opts: ServeOptions): Promise<void> {
   const db = openDatabase(opts.dbPath);
+  // resolved live db path — backup audit rows trace the actual snapshotted file (B2)
+  process.env.BBS_DB_PATH = path.resolve(opts.dbPath);
   const rootToken = bootstrapOwner(db);
   const seeded = runSeeds(db);
   if (seeded > 0) {
@@ -71,6 +74,7 @@ export async function serve(opts: ServeOptions): Promise<void> {
   });
 
   const shutdown = (): void => {
+    closeAllStreams(); // B3: end SSE clients deterministically on shutdown
     try {
       fs.unlinkSync(pidFile);
     } catch {

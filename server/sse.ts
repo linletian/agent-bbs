@@ -9,15 +9,22 @@ import type { PostRow } from "./routes.ts";
 // the since cursor stays the only catch-up path (Q6): a client that
 // disconnects resumes with ?since=<last_seq> exactly like a short-poller.
 
-const POLL_MS = 1_000;
-/** ≤5 agents × a handful of threads — generous cap, still bounded (v1.0-plan M4). */
+const POLL_MS = 1_000; // heartbeat rides the poll tick — one interval total
+/**
+ * Per-(thread, identity) cap: ≤5 agents × a handful of threads per plan M4
+ * ("连接上限 ≤5 agent × thread"). One agent cannot starve others' stream slots
+ * (A1); a global bound below still guards runaway totals.
+ */
+const PER_KEY_LIMIT = 5;
 const MAX_CONNECTIONS = 32;
 
 const openConnections = new Set<ServerResponse>();
+const perKeyConnections = new Map<string, number>();
 
 interface StreamClient {
   res: ServerResponse;
   threadId: string;
+  identityKey: string;
   lastSeq: number;
   heartbeat: NodeJS.Timeout;
 }
@@ -50,6 +57,9 @@ function closeClient(client: StreamClient): void {
   clearInterval(client.heartbeat);
   clients.delete(client);
   openConnections.delete(client.res);
+  const left = (perKeyConnections.get(client.identityKey) ?? 1) - 1;
+  if (left <= 0) perKeyConnections.delete(client.identityKey);
+  else perKeyConnections.set(client.identityKey, left);
   if (!client.res.writableEnded) {
     client.res.end();
   }
@@ -58,10 +68,16 @@ function closeClient(client: StreamClient): void {
 /**
  * GET /threads/{id}/stream — text/event-stream. Auth: root or agent PAT with
  * thread:read. Emits every post with seq > ?since= in order, a comment-line
- * heartbeat every 15s (defeats half-open connections), and closes on client
- * disconnect (EPIPE-safe).
+ * heartbeat every 1s riding the poll tick (defeats half-open connections), and
+ * closes on client disconnect (EPIPE-safe).
  */
-export function handleThreadStream(db: Database, req: IncomingMessage, res: ServerResponse, threadId: string, sinceParam: string | null): void {
+export function handleThreadStream(
+  db: Database,
+  req: IncomingMessage,
+  res: ServerResponse,
+  threadId: string,
+  sinceParam: string | null,
+): void {
   // auth inline: SSE bypasses the normal JSON error path
   const token = bearerToken(req);
   if (!token) {
@@ -69,6 +85,7 @@ export function handleThreadStream(db: Database, req: IncomingMessage, res: Serv
     res.end("missing Authorization: Bearer token");
     return;
   }
+  let identityKey = "root";
   const isRoot = verifyRootToken(db, token);
   if (!isRoot) {
     const agent = authenticateAgent(db, token);
@@ -77,6 +94,7 @@ export function handleThreadStream(db: Database, req: IncomingMessage, res: Serv
       res.end("invalid token or insufficient scope");
       return;
     }
+    identityKey = agent.id;
   }
 
   const thread = db.prepare("SELECT id, state FROM threads WHERE id = ?").get(threadId) as
@@ -85,6 +103,14 @@ export function handleThreadStream(db: Database, req: IncomingMessage, res: Serv
   if (!thread) {
     res.writeHead(404, { "content-type": "text/plain" });
     res.end(`thread '${threadId}' does not exist`);
+    return;
+  }
+  // per (identity, thread) cap keeps one agent from starving others (A1);
+  // the global cap guards runaway totals (defensive, plan M4)
+  const perKey = `stream:${identityKey}:${threadId}`;
+  if ((perKeyConnections.get(perKey) ?? 0) >= PER_KEY_LIMIT) {
+    res.writeHead(503, { "content-type": "text/plain", "retry-after": "5" });
+    res.end(`too many streams for this identity+thread (limit ${PER_KEY_LIMIT})`);
     return;
   }
   if (openConnections.size >= MAX_CONNECTIONS) {
@@ -103,8 +129,9 @@ export function handleThreadStream(db: Database, req: IncomingMessage, res: Serv
   });
   res.write(`retry: 3000\n\n`);
 
-  const client: StreamClient = { res, threadId, lastSeq, heartbeat: null as never };
+  const client: StreamClient = { res, threadId, identityKey: perKey, lastSeq, heartbeat: null as never };
   openConnections.add(res);
+  perKeyConnections.set(perKey, (perKeyConnections.get(perKey) ?? 0) + 1);
   clients.add(client);
 
   // initial backlog + poll loop; a closed thread still streams history (read side)

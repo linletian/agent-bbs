@@ -11,6 +11,8 @@ import { ApiError, bearerToken } from "./http.ts";
 const WINDOW_MS = 60_000;
 export const AGENT_LIMIT_PER_MIN = 60; // requirements.md §4.4 default
 export const STATUS_REPORT_LIMIT_PER_MIN = 120; // wrapper heartbeat: own bucket (v1.0-plan M1)
+/** SSE connection setup is one-shot per long-lived stream — generous own bucket (B5). */
+export const SSE_LIMIT_PER_MIN = 30;
 
 type Bucket = number[]; // request timestamps inside the window
 const buckets = new Map<string, Bucket>();
@@ -56,14 +58,20 @@ export function enforceRateLimit(
   if (!agent) return; // unknown token — handler will 401
 
   const isHeartbeat = pathName === "/status/report";
-  const limit = isHeartbeat ? STATUS_REPORT_LIMIT_PER_MIN : AGENT_LIMIT_PER_MIN;
-  const retryAfter = take(`${isHeartbeat ? "hb" : "api"}:${agent.id}`, limit, Date.now());
+  const isSseSetup = /^\/threads\/th_[0-9a-f]+\/stream$/.test(pathName);
+  const limit = isHeartbeat
+    ? STATUS_REPORT_LIMIT_PER_MIN
+    : isSseSetup
+      ? SSE_LIMIT_PER_MIN
+      : AGENT_LIMIT_PER_MIN;
+  const bucketKey = `${isHeartbeat ? "hb" : isSseSetup ? "sse" : "api"}:${agent.id}`;
+  const retryAfter = take(bucketKey, limit, Date.now());
   if (retryAfter > 0) {
     res.setHeader("Retry-After", String(retryAfter));
     throw new ApiError(
       429,
       "rate_limited",
-      `agent ${agent.id} exceeded ${limit} req/min${isHeartbeat ? " (status/report bucket)" : ""}; retry in ${retryAfter}s`,
+      `agent ${agent.id} exceeded ${limit} req/min${isHeartbeat ? " (status/report bucket)" : isSseSetup ? " (sse bucket)" : ""}; retry in ${retryAfter}s`,
     );
   }
 }
