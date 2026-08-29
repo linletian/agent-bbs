@@ -300,34 +300,54 @@ function triggerWorkflowRun(
     | undefined;
   if (!wf) throw new ApiError(404, "workflow_not_found", `workflow '${workflowId}' does not exist`);
   parseDag(wf.dag_json); // validate up front so client mistakes are 400s
-  const existing = db
-    .prepare("SELECT id, state FROM workflow_runs WHERE idempotency_key = ?")
-    .get(idempotencyKey) as { id: string; state: string } | undefined;
-  if (existing) return { runId: existing.id, created: false, state: existing.state };
+  // INSERT-first with ON CONFLICT DO NOTHING closes the check-then-insert race
+  // (F3): concurrent triggers with the same key can't 500 on the UNIQUE index
   const runId = `wr_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const s = tx(db, () => {
+  const inserted = tx(db, () => {
     const seq = nextSeq(db);
-    db.prepare(
-      `INSERT INTO workflow_runs (id, thread_id, workflow_id, state, ctx_json, idempotency_key, seq, created_at)
-       VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
-    ).run(runId, threadId, workflowId, JSON.stringify(ctxPayload), idempotencyKey, seq, nowMs());
-    audit(db, {
-      actor: typeof ctxPayload["actor"] === "string" ? ctxPayload["actor"] : "root",
-      action: "workflow.run",
-      target_type: "workflow_run",
-      target_id: runId,
-      payload: { thread_id: threadId, workflow_id: workflowId, idempotency_key: idempotencyKey, trigger: ctxPayload["trigger"] },
-      result: { ok: true },
-    });
-    return seq;
+    const r = db
+      .prepare(
+        `INSERT INTO workflow_runs (id, thread_id, workflow_id, state, ctx_json, idempotency_key, seq, created_at)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
+         ON CONFLICT(idempotency_key) DO NOTHING`,
+      )
+      .run(runId, threadId, workflowId, JSON.stringify(ctxPayload), idempotencyKey, seq, nowMs());
+    if (r.changes > 0) {
+      audit(db, {
+        actor: typeof ctxPayload["actor"] === "string" ? ctxPayload["actor"] : "root",
+        action: "workflow.run",
+        target_type: "workflow_run",
+        target_id: runId,
+        payload: {
+          thread_id: threadId,
+          workflow_id: workflowId,
+          idempotency_key: idempotencyKey,
+          trigger: ctxPayload["trigger"],
+          actor: ctxPayload["actor"],
+        },
+        result: { ok: true },
+      });
+    }
+    return r.changes > 0;
   });
-  void s;
+  if (!inserted) {
+    const existing = db
+      .prepare("SELECT id, state FROM workflow_runs WHERE idempotency_key = ?")
+      .get(idempotencyKey) as { id: string; state: string };
+    return { runId: existing.id, created: false, state: existing.state };
+  }
   resumeEngine(db);
   return { runId, created: true, state: "pending" };
 }
 
 /** Fire on_post_create workflows for a thread (agent/root posts only — 决-9). */
-function fireOnPostCreate(db: Database, threadId: string, postId: string, authorKind: string): void {
+function fireOnPostCreate(
+  db: Database,
+  threadId: string,
+  postId: string,
+  authorKind: string,
+  authorId: string | null,
+): void {
   if (authorKind === "role_instance") return; // anti self-excitation (决-9)
   const thread = db
     .prepare("SELECT workflow_id FROM threads WHERE id = ?")
@@ -344,13 +364,27 @@ function fireOnPostCreate(db: Database, threadId: string, postId: string, author
     return;
   }
   if (!dag.trigger?.includes("on_post_create")) return;
-  triggerWorkflowRun(
-    db,
-    threadId,
-    thread.workflow_id,
-    `onpost:${postId}:${thread.workflow_id}`,
-    { trigger: "on_post_create", post_id: postId },
-  );
+  // actor attribution (F4): the post author triggered this run — agent id or root
+  const actor = authorKind === "root" ? "root" : (authorId ?? "unknown");
+  try {
+    triggerWorkflowRun(
+      db,
+      threadId,
+      thread.workflow_id,
+      `onpost:${postId}:${thread.workflow_id}`,
+      { trigger: "on_post_create", post_id: postId, actor },
+    );
+  } catch (e) {
+    // only expected failures are swallowed; anything else surfaces via log (F6)
+    const code = e instanceof ApiError ? e.code : "internal_error";
+    if (code === "workflow_not_found" || code === "bad_dag") {
+      console.log(
+        `ts=${new Date().toISOString()} msg="on_post_create trigger skipped" code=${code} thread=${threadId} workflow=${thread.workflow_id}`,
+      );
+    } else {
+      throw e;
+    }
+  }
 }
 
 /**
@@ -443,19 +477,19 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
   { method: "GET", pattern: /^\/admin\/roles$/, handler: hAdminListRoles },
   {
     method: "GET",
-    // run ids are hex shortIds, but seeded workflow/role ids contain readable
-    // names (wf_review_panel) — charset [a-z0-9_.-] covers both
-    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)$/,
+    // run ids are hex shortIds; the readable-name charset only applies to
+    // seeded workflow ids on the /workflows/{id}/runs route (F12)
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-f0-9]+)$/,
     handler: hAdminGetRun,
   },
   {
     method: "POST",
-    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)\/cancel$/,
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-f0-9]+)\/cancel$/,
     handler: hAdminCancelRun,
   },
   {
     method: "POST",
-    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-z0-9_.-]+)\/resume$/,
+    pattern: /^\/admin\/workflow-runs\/(?<id>wr_[a-f0-9]+)\/resume$/,
     handler: hAdminResumeRun,
   },
   {
@@ -661,7 +695,7 @@ async function hCreatePost(ctx: RouteCtx): Promise<void> {
       return s;
     });
     sendJson(res, 201, { post_id: pId, seq, schema_warning: schemaWarning });
-    fireOnPostCreate(db, thId, pId, "agent");
+    fireOnPostCreate(db, thId, pId, "agent", agent.id);
   });
 }
 
@@ -1065,7 +1099,7 @@ async function hAdminInject(ctx: RouteCtx): Promise<void> {
       return s;
     });
     sendJson(res, 201, { post_id: pId, seq });
-    fireOnPostCreate(db, thId, pId, "root"); // owner inject counts as a trigger post (决-9 scope)
+    fireOnPostCreate(db, thId, pId, "root", null); // owner inject counts as a trigger post (决-9 scope)
   });
 }
 
