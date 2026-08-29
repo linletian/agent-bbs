@@ -40,22 +40,43 @@ const MOCK_DELAY_MS = Number(process.env.BBS_MOCK_DELAY_MS ?? 50);
 /**
  * Deterministic mock adapter: stands in for every kind while real adapters
  * are absent (M3 engine verification; M5 replaces per-kind).
- * BBS_MOCK_FAIL_ROLE / BBS_MOCK_DELAY_MS are test hooks.
+ * invoke delays are abortable via cancel() so the engine's cancel path (F1)
+ * is exercisable in tests: cancel(mid-invoke) resolves invoke with a thrown
+ * AbortError instead of waiting out the delay.
  */
+const inFlight = new Map<string, AbortController>();
+
 export const mockAdapter: Adapter = {
   kind: "*",
   hookCategory: "A",
   invokeTimeoutMs: 60_000,
   async invoke(agent, prompt, ctx) {
-    await new Promise((r) => setTimeout(r, MOCK_DELAY_MS));
-    if (process.env.BBS_MOCK_FAIL_ROLE && ctx.roleId?.includes(process.env.BBS_MOCK_FAIL_ROLE)) {
-      throw new Error(`mock forced failure for role ${ctx.roleId}`);
+    const ac = new AbortController();
+    inFlight.set(agent.id, ac);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, MOCK_DELAY_MS);
+        ac.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new Error(`mock invoke aborted for agent ${agent.id}`));
+          },
+          { once: true },
+        );
+      });
+      if (process.env.BBS_MOCK_FAIL_ROLE && ctx.roleId?.includes(process.env.BBS_MOCK_FAIL_ROLE)) {
+        throw new Error(`mock forced failure for role ${ctx.roleId}`);
+      }
+      const marker = ctx.roleId ?? "write_post";
+      return { text: `[mock:${marker} by ${agent.id}] 已审阅并回应（run ${ctx.runId} step ${ctx.stepId}）。` };
+    } finally {
+      inFlight.delete(agent.id);
     }
-    const marker = ctx.roleId ?? "write_post";
-    return { text: `[mock:${marker} by ${agent.id}] 已审阅并回应（run ${ctx.runId} step ${ctx.stepId}）。` };
   },
-  cancel() {
-    /* mock completes quickly; nothing in-flight to abort */
+  cancel(agentId) {
+    inFlight.get(agentId)?.abort();
+    inFlight.delete(agentId);
   },
 };
 
