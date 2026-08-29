@@ -286,7 +286,7 @@ BAIT_TS="$(node -e "console.log(Date.now() - 100000)")"
 # --before is exclusive-strict (<), so pass a cutoff 1s AFTER the bait stamp
 ARC_BEFORE="$(node -e "console.log($BAIT_TS + 1000)")"
 sqlite3 "$DB" "INSERT INTO audit_log (seq, actor, action, target_type, target_id, timestamp, payload_snapshot, result) VALUES ((SELECT MAX(seq)+1 FROM audit_log), 'root', 'thread.create', 'thread', 'bait_archive_row', $BAIT_TS, '{}', 'ok');" >/dev/null 2>&1
-ARC_OUT="$(node cli/bbs-admin/index.ts audit archive --before="$ARC_BEFORE" 2>/dev/null)"
+ARC_OUT="$(node cli/bbs-admin/index.ts audit archive --before="$ARC_BEFORE" --dir="$TMP/audit-archive" 2>/dev/null)"
 ARC_N="$(printf '%s' "$ARC_OUT" | jget archived)"
 [ "$ARC_N" -ge 1 ] && echo "PASS: archive moved >=1 old row ($ARC_N)" || { echo "FAIL: archived $ARC_N"; FAILURES=$((FAILURES+1)); }
 BAIT_GONE="$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE target_id='bait_archive_row';" 2>/dev/null)"
