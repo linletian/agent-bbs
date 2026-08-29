@@ -143,11 +143,9 @@ function threadContext(db: Database, threadId: string, runId: string, inputFrom:
   return out;
 }
 
-function composePrompt(role: { name: string; system_prompt: string } | null, input: unknown): string {
-  const head = role
-    ? `${role.system_prompt}\n\n【角色】${role.name}`
-    : "请基于以下上下文写一条讨论帖。";
-  return `${head}\n\n【上下文】\n${JSON.stringify(input, null, 2)}`;
+function composePrompt(role: { name: string; system_prompt: string }, input: unknown): string {
+  // callers always pass a resolved role (runStep throws beforehand) — no fallback branch
+  return `${role.system_prompt}\n\n【角色】${role.name}\n\n【上下文】\n${JSON.stringify(input, null, 2)}`;
 }
 
 /** Deterministic agent pick: smallest eligible+enabled id among agents of the step's kind (决-10). */
@@ -167,7 +165,24 @@ function pickAgentForStep(db: Database, kind: string, runId: string, stepId: str
   return rows[0]!.id;
 }
 
-function runPost(db: Database, runId: string, threadId: string, roleId: string | null, text: string, stepKey: string): string {
+function runPost(
+  db: Database,
+  runId: string,
+  threadId: string,
+  roleId: string | null,
+  text: string,
+  stepKey: string,
+): string {
+  // engine-side guard mirroring the route layer (requirements §3.2): a closed
+  // thread refuses ALL new writes, including workflow-produced posts — the step
+  // fails with thread_closed and cascade marks dependents skipped.
+  const thread = db.prepare("SELECT state FROM threads WHERE id = ?").get(threadId) as
+    | { state: string }
+    | undefined;
+  if (!thread) throw new ApiError(404, "thread_not_found", `thread '${threadId}' vanished`);
+  if (thread.state === "closed") {
+    throw new ApiError(409, "thread_closed", `thread '${threadId}' is closed (terminal)`);
+  }
   const pId = `p_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const ts = nowMs();
   const s = nextSeq(db);
@@ -183,7 +198,9 @@ function runPost(db: Database, runId: string, threadId: string, roleId: string |
      WHERE s.thread_id = ?`,
   ).run(pId, s, ts, threadId);
   audit(db, {
-    actor: roleId ? `role:${roleId}` : "role:unknown",
+    // role posts attribute to the role (§J.1); write_post has no role and
+    // attributes to the workflow step for run-level traceability
+    actor: roleId ? `role:${roleId}` : `workflow:${runId}:step:${stepKey}`,
     action: "post.create",
     target_type: "post",
     target_id: pId,
@@ -198,6 +215,28 @@ function runPost(db: Database, runId: string, threadId: string, roleId: string |
 // ---------------------------------------------------------------------------
 
 const draining = new Set<string>();
+
+/** In-flight invoke registry: runId -> agentId+kind, for cancelRun aborts (F1). */
+const inFlightInvokes = new Map<string, Set<{ agentId: string; kind: string }>>();
+
+function inFlightFor(runId: string): Array<{ agentId: string; kind: string }> {
+  return [...(inFlightInvokes.get(runId) ?? [])];
+}
+
+function registerInFlight(runId: string, agentId: string, kind: string): void {
+  const set = inFlightInvokes.get(runId) ?? new Set();
+  set.add({ agentId, kind });
+  inFlightInvokes.set(runId, set);
+}
+
+function unregisterInFlight(runId: string, agentId: string, kind: string): void {
+  const set = inFlightInvokes.get(runId);
+  if (!set) return;
+  for (const entry of set) {
+    if (entry.agentId === agentId && entry.kind === kind) set.delete(entry);
+  }
+  if (set.size === 0) inFlightInvokes.delete(runId);
+}
 
 /**
  * Fire-and-forget driver: schedules each not-yet-draining run. Steps execute by
@@ -231,9 +270,17 @@ function scheduleRun(db: Database, runId: string): void {
             | { state: string }
             | undefined;
           if (st && (st.state === "running" || st.state === "pending")) {
-            // No progress and not terminal: unreachable after cascade skip; fail
-            // defensively instead of rescheduling into a hot microtask loop.
-            failRun(db, runId, "run_stuck", "no ready steps and no in-flight work");
+            // Unreachable after cascade skip — fail with a state breakdown for
+            // diagnosability (F7: a bare "run_stuck" hides the real cause).
+            const dist = db
+              .prepare("SELECT state, COUNT(*) AS n FROM step_runs WHERE run_id = ? GROUP BY state")
+              .all(runId) as unknown as Array<{ state: string; n: number }>;
+            failRun(
+              db,
+              runId,
+              "run_stuck",
+              `no ready steps and no in-flight work; step states: ${dist.map((d) => `${d.state}=${d.n}`).join(", ") || "none"}`,
+            );
           }
         }
       })
@@ -380,12 +427,28 @@ async function runStep(
       const agent = getAgentById(db, agentId)!;
       const input = threadContext(db, run.thread_id, run.id, step.input_from);
       const adapter = resolveAdapter(step.agent_kind);
-      const result = await adapter.invoke(agent, composePrompt(role, input), {
-        threadId: run.thread_id,
-        runId: run.id,
-        stepId: step.id,
-        roleId: role.name,
-      });
+      registerInFlight(run.id, agentId, step.agent_kind);
+      let result: { text: string };
+      try {
+        result = await adapter.invoke(agent, composePrompt(role, input), {
+          threadId: run.thread_id,
+          runId: run.id,
+          stepId: step.id,
+          roleId: role.name,
+        });
+      } finally {
+        unregisterInFlight(run.id, agentId, step.agent_kind);
+      }
+      // cancel-or-closed re-check after the await (F1/F9): no side effects may
+      // land on a cancelled run or a closed thread
+      if (isCancelled(db, run.id)) {
+        tx(db, () => {
+          db.prepare(
+            "UPDATE step_runs SET state = 'cancelled', error = 'cancelled after invoke' WHERE run_id = ? AND step_id = ? AND state = 'running'",
+          ).run(run.id, step.id);
+        });
+        return;
+      }
       tx(db, () => {
         // provenance stores the role *id* (author_role_id CHECK requires role_ prefix)
         const postId = runPost(db, run.id, run.thread_id, role.id, result.text, step.id);
@@ -470,8 +533,12 @@ function failRun(db: Database, runId: string, code: string, message: string): vo
 // ---------------------------------------------------------------------------
 
 export interface RecoveryReport {
-  pendingRuns: number;
+  /** runs in pending|running at open time (mixed pre-recovery state). */
+  nonTerminalRuns: number;
+  /** steps still pending (will re-run from scratch). */
   pendingSteps: number;
+  /** interrupted 'running' steps flipped to skipped — awaiting owner resume --force. */
+  skippedAfterRecovery: number;
 }
 
 /**
@@ -479,9 +546,11 @@ export interface RecoveryReport {
  * effects are non-idempotent (adapter invoke), so they wait for owner
  * `workflow run resume --force`; 'pending' steps re-run from scratch. Runs stay
  * running/pending and drain via resumeEngine once the server listens.
+ * Each skip writes a workflow.recover audit row (AC-3: system transitions are
+ * writes too).
  */
 export function recoverWorkflowRuns(db: Database): RecoveryReport {
-  const pendingRuns = (
+  const nonTerminalRuns = (
     db.prepare("SELECT id FROM workflow_runs WHERE state IN ('pending', 'running')").all() as unknown[]
   ).length;
   const pendingSteps = (
@@ -492,14 +561,24 @@ export function recoverWorkflowRuns(db: Database): RecoveryReport {
       "SELECT id, run_id, step_id FROM step_runs WHERE state = 'running'",
     )
     .all() as unknown as Array<{ id: string; run_id: string; step_id: string }>;
+  let skippedAfterRecovery = 0;
   if (interrupted.length > 0) {
     tx(db, () => {
       for (const r of interrupted) {
         db.prepare("UPDATE step_runs SET state = 'skipped', error = 'interrupted by crash; owner resume --force re-runs or accepts' WHERE id = ?").run(r.id);
+        audit(db, {
+          actor: "root",
+          action: "workflow.recover",
+          target_type: "step_run",
+          target_id: `${r.run_id}/${r.step_id}`,
+          payload: { run_id: r.run_id, step_id: r.step_id, from: "running", to: "skipped" },
+          result: { ok: true },
+        });
+        skippedAfterRecovery++;
       }
     });
   }
-  return { pendingRuns, pendingSteps };
+  return { nonTerminalRuns, pendingSteps, skippedAfterRecovery };
 }
 
 /** Owner resume: re-queue skipped steps as pending (--force gate is in the route/CLI). */
@@ -530,6 +609,15 @@ export function cancelRun(db: Database, runId: string): { cancelled: boolean; st
   if (!run) throw new ApiError(404, "run_not_found", `workflow run '${runId}' does not exist`);
   if (run.state === "succeeded" || run.state === "failed" || run.state === "cancelled") {
     return { cancelled: false, steps: 0 };
+  }
+  // abort in-flight adapter invocations (F1): owner cancel must leave no
+  // unauthorized side effects. runStep re-checks isCancelled after the await.
+  for (const { agentId, kind } of inFlightFor(runId)) {
+    try {
+      resolveAdapter(kind).cancel(agentId);
+    } catch {
+      /* adapter gone — the post-await re-check still gates side effects */
+    }
   }
   const steps = tx(db, () => {
     db.prepare("UPDATE workflow_runs SET state = 'cancelled' WHERE id = ?").run(runId);

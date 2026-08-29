@@ -33,9 +33,9 @@ export async function serve(opts: ServeOptions): Promise<void> {
     console.log(`ts=${new Date().toISOString()} msg="seeds applied" rows=${seeded}`);
   }
   const recovered = recoverWorkflowRuns(db);
-  if (recovered.pendingRuns > 0 || recovered.pendingSteps > 0) {
+  if (recovered.nonTerminalRuns > 0 || recovered.pendingSteps > 0 || recovered.skippedAfterRecovery > 0) {
     console.log(
-      `ts=${new Date().toISOString()} msg="workflow recovery" pending_runs=${recovered.pendingRuns} pending_steps=${recovered.pendingSteps}`,
+      `ts=${new Date().toISOString()} msg="workflow recovery" non_terminal_runs=${recovered.nonTerminalRuns} pending_steps=${recovered.pendingSteps} skipped_after_recovery=${recovered.skippedAfterRecovery}`,
     );
   }
 
