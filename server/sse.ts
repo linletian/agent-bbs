@@ -52,8 +52,9 @@ function writeEvent(client: StreamClient, post: PostRow): void {
   client.lastSeq = post.seq;
 }
 
-/** Close a client gracefully; idempotent. */
-function closeClient(client: StreamClient): void {
+/** Close a client gracefully; idempotent. Sends a terminal event first (R4)
+ * so proxies/clients see explicit closure semantics, not just a TCP FIN. */
+function closeClient(client: StreamClient, withBye = false): void {
   clearInterval(client.heartbeat);
   clients.delete(client);
   openConnections.delete(client.res);
@@ -61,6 +62,13 @@ function closeClient(client: StreamClient): void {
   if (left <= 0) perKeyConnections.delete(client.identityKey);
   else perKeyConnections.set(client.identityKey, left);
   if (!client.res.writableEnded) {
+    if (withBye) {
+      try {
+        client.res.write(`event: bye\ndata: shutting down\n\n`);
+      } catch {
+        /* socket already gone */
+      }
+    }
     client.res.end();
   }
 }
@@ -165,5 +173,5 @@ export function handleThreadStream(
 }
 
 export function closeAllStreams(): void {
-  for (const client of [...clients]) closeClient(client);
+  for (const client of [...clients]) closeClient(client, true);
 }
