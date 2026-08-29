@@ -327,7 +327,7 @@ step_runs:      pending → running → (ok | error | skipped | cancelled)
 | `target_type` | TEXT | `thread` / `post` / `agent` / `workflow_run` / ... |
 | `target_id` | TEXT | 实体 ID(弱引用,见 §D.2) |
 | `timestamp` | INTEGER | Unix 毫秒 |
-| `payload_snapshot` | TEXT(JSON) | **请求体完整快照**(post body / workflow input / admin 命令体) |
+| `payload_snapshot` | TEXT(JSON) | **请求体完整快照**(post body / workflow input / admin 命令体);多阶段操作可带 `phase` 字段区分次序(`backup.create` ∈ {`attempt`, `failed`, `completed`}),append-only 下终态以**追加行**表达,不改写历史行 |
 | `result` | TEXT | `ok` / `error:<code>` |
 | `error` | TEXT? | 失败原因 |
 

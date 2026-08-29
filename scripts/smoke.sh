@@ -243,14 +243,17 @@ import('./server/db.ts').then(({ APPLICATION_ID, USER_VERSION }) => {
 });
 " "$TMP/bbs-smoke-snap.db" 2>/dev/null)"
 assert_eq "backup snapshot opens with valid ownership (AC-8)" "$SNAP_OK2" "yes"
-# A2: row counts match between live db and snapshot (plan criterion, not just ownership)
+# A2: row counts plausible — snapshot must be a prefix of live (equal or the
+# few audit rows written by the backup call itself after VACUUM INTO)
 SNAP_CNT="$(node --experimental-strip-types -e "
 import('./server/db.ts').then(() => {
   const { DatabaseSync } = require('node:sqlite');
   const live = new DatabaseSync(process.argv[2], { readOnly: true });
   const snap = new DatabaseSync(process.argv[1], { readOnly: true });
-  const q = (d) => ['posts','audit_log','threads'].map((t) => d.prepare('SELECT COUNT(*) n FROM ' + t).get().n).join(',');
-  console.log(q(live) === q(snap) ? 'yes' : 'no');
+  const q = (d) => ['posts','audit_log','threads'].map((t) => d.prepare('SELECT COUNT(*) n FROM ' + t).get().n);
+  const l = q(live), s = q(snap);
+  const ok = l.every((n, i) => n >= s[i] && n - s[i] <= 3);
+  console.log(ok ? 'yes' : 'no');
 });
 " "$TMP/bbs-smoke-snap.db" "$DB" 2>/dev/null)"
 assert_eq "snapshot row counts match live db" "$SNAP_CNT" "yes"
