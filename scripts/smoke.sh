@@ -232,16 +232,69 @@ CASE_DONE="$(printf '%s' "$WR_CANCEL_ROOT" | jget cancelled)"
 echo "== M4: backup / export / SSE minimal assertions =="
 BK_OUT="$(node cli/bbs-admin/index.ts backup --out="$TMP/bbs-smoke-snap.db" 2>/dev/null)"
 assert_eq "backup reports 201 with bytes" "$(printf '%s' "$BK_OUT" | jget bytes | awk '{print ($1>0)?"yes":"no"}')" "yes"
-SNAP_OK2="$(node -e "const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1],{readOnly:true});const a=db.prepare('PRAGMA application_id').get().application_id;const u=db.prepare('PRAGMA user_version').get().user_version;console.log(a===1634165346&&u===2?'yes':'no')" "$TMP/bbs-smoke-snap.db" 2>/dev/null)"
+# A4: import APPLICATION_ID / USER_VERSION from server/db.ts — no inline magic number
+SNAP_OK2="$(node --experimental-strip-types -e "
+import('./server/db.ts').then(({ APPLICATION_ID, USER_VERSION }) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(process.argv[1], { readOnly: true });
+  const a = db.prepare('PRAGMA application_id').get().application_id;
+  const u = db.prepare('PRAGMA user_version').get().user_version;
+  console.log(a === APPLICATION_ID && u === USER_VERSION ? 'yes' : 'no');
+});
+" "$TMP/bbs-smoke-snap.db" 2>/dev/null)"
 assert_eq "backup snapshot opens with valid ownership (AC-8)" "$SNAP_OK2" "yes"
+# A2: row counts match between live db and snapshot (plan criterion, not just ownership)
+SNAP_CNT="$(node --experimental-strip-types -e "
+import('./server/db.ts').then(() => {
+  const { DatabaseSync } = require('node:sqlite');
+  const live = new DatabaseSync(process.argv[2], { readOnly: true });
+  const snap = new DatabaseSync(process.argv[1], { readOnly: true });
+  const q = (d) => ['posts','audit_log','threads'].map((t) => d.prepare('SELECT COUNT(*) n FROM ' + t).get().n).join(',');
+  console.log(q(live) === q(snap) ? 'yes' : 'no');
+});
+" "$TMP/bbs-smoke-snap.db" "$DB" 2>/dev/null)"
+assert_eq "snapshot row counts match live db" "$SNAP_CNT" "yes"
 EX_OUT="$(node cli/bbs-admin/index.ts export thread "$TH_ID" --out="$TMP/bbs-smoke-export.md" 2>/dev/null)"
 EX_HEAD="$(head -1 "$TMP/bbs-smoke-export.md")"
 case "$EX_HEAD" in "# "*) echo "PASS: export text starts with thread title" ;; *) echo "FAIL: export head '$EX_HEAD'"; FAILURES=$((FAILURES+1));; esac
+# A3: the thread carries alice's opening + bob's reply + owner inject = 3 posts
 SSE_OUT="$(curl -s -N --max-time 2 -H "Authorization: Bearer $ALICE_PAT" "$BASE/threads/$TH_ID/stream?since=0" 2>/dev/null)"
 SSE_N="$(printf '%s' "$SSE_OUT" | grep -c '^event: post')"
-[ "$SSE_N" -ge 1 ] && echo "PASS: SSE streams backlog posts ($SSE_N events)" || { echo "FAIL: SSE got $SSE_N events"; FAILURES=$((FAILURES+1)); }
+[ "$SSE_N" -ge 3 ] && echo "PASS: SSE streams backlog posts ($SSE_N events)" || { echo "FAIL: SSE got $SSE_N events (want >=3)"; FAILURES=$((FAILURES+1)); }
 SSE_401="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/threads/$TH_ID/stream")"
 assert_eq "SSE without token is 401" "$SSE_401" "401"
+
+echo "== M4b: SSE live push + since catch-up (AC-9 SSE side) + audit archive =="
+# A2: write→push ordering — a post created while subscribed must arrive
+LIVE_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create --title 'M4b live' --body 'seed' | jget thread_id)"
+(curl -s -N --max-time 4 -H "Authorization: Bearer $ALICE_PAT" "$BASE/threads/$LIVE_TH/stream?since=0" >"$TMP/sse-live.txt" 2>/dev/null &)
+sleep 1
+BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$LIVE_TH" --body 'live while subscribed' >/dev/null 2>&1
+sleep 2.5
+grep -q 'live while subscribed' "$TMP/sse-live.txt" && echo "PASS: SSE pushes a post created mid-stream" || { echo "FAIL: live push missing"; FAILURES=$((FAILURES+1)); }
+# A2: disconnect → new posts offline → reconnect with since catches them up
+FIRST_OUT="$(curl -s -N --max-time 1.5 -H "Authorization: Bearer $ALICE_PAT" "$BASE/threads/$LIVE_TH/stream?since=0" 2>/dev/null)"
+LAST_SEQ="$(printf '%s' "$FIRST_OUT" | grep -o '^id: [0-9]*' | tail -1 | cut -d' ' -f2)"
+[ -z "$LAST_SEQ" ] && LAST_SEQ=0
+BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$LIVE_TH" --body 'offline catchup A' >/dev/null 2>&1
+BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$LIVE_TH" --body 'offline catchup B' >/dev/null 2>&1
+RE_OUT="$(curl -s -N --max-time 2 -H "Authorization: Bearer $ALICE_PAT" "$BASE/threads/$LIVE_TH/stream?since=$LAST_SEQ" 2>/dev/null)"
+CAUGHT="$(printf '%s' "$RE_OUT" | grep -c 'offline catchup')"
+[ "$CAUGHT" -eq 2 ] && echo "PASS: SSE reconnect with since catches offline posts (2/2)" || { echo "FAIL: reconnect caught $CAUGHT/2"; FAILURES=$((FAILURES+1)); }
+# A2: archive path end-to-end — bait row strictly older than --before moves out
+BAIT_TS="$(node -e "console.log(Date.now() - 100000)")"
+# --before is exclusive-strict (<), so pass a cutoff 1s AFTER the bait stamp
+ARC_BEFORE="$(node -e "console.log($BAIT_TS + 1000)")"
+sqlite3 "$DB" "INSERT INTO audit_log (seq, actor, action, target_type, target_id, timestamp, payload_snapshot, result) VALUES ((SELECT MAX(seq)+1 FROM audit_log), 'root', 'thread.create', 'thread', 'bait_archive_row', $BAIT_TS, '{}', 'ok');" >/dev/null 2>&1
+ARC_OUT="$(node cli/bbs-admin/index.ts audit archive --before="$ARC_BEFORE" 2>/dev/null)"
+ARC_N="$(printf '%s' "$ARC_OUT" | jget archived)"
+[ "$ARC_N" -ge 1 ] && echo "PASS: archive moved >=1 old row ($ARC_N)" || { echo "FAIL: archived $ARC_N"; FAILURES=$((FAILURES+1)); }
+BAIT_GONE="$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE target_id='bait_archive_row';" 2>/dev/null)"
+assert_eq "bait row removed from live audit_log" "$BAIT_GONE" "0"
+ARC_FILE="$(printf '%s' "$ARC_OUT" | jget file)"
+[ -f "$ARC_FILE" ] && grep -q 'bait_archive_row' "$ARC_FILE" && echo "PASS: archive file contains the moved row" || { echo "FAIL: archive file missing bait"; FAILURES=$((FAILURES+1)); }
+ARC_AUDIT="$(sqlite3 "$DB" "SELECT COUNT(*) FROM audit_log WHERE action='audit.archive';" 2>/dev/null)"
+[ "$ARC_AUDIT" -ge 1 ] && echo "PASS: audit.archive self-audit row present" || { echo "FAIL: no audit.archive row"; FAILURES=$((FAILURES+1)); }
 
 echo ""
 echo "=========================================="
