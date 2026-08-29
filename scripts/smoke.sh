@@ -209,6 +209,26 @@ echo "audit entries total=$TOTAL_AUDIT error=$ERR_AUDIT"
 SNAP_OK="$(node cli/bbs-admin/index.ts audit query --action=post.create --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const es=JSON.parse(d).entries.filter(e=>e.result==="ok");console.log(es.length>0&&es.every(e=>typeof e.payload_snapshot==="string"&&e.payload_snapshot.includes("body"))?"yes":"no")})')"
 assert_eq "payload snapshots contain request bodies" "$SNAP_OK" "yes"
 
+echo "== M3: workflow engine minimal assertions (mock adapter) =="
+export BBS_ADAPTER_MOCK=1
+WF_LIST="$(node cli/bbs-admin/index.ts workflow list | jget 'workflows.length')"
+assert_eq "5 built-in workflows seeded" "$WF_LIST" "5"
+ROLE_LIST="$(node cli/bbs-admin/index.ts role list | jget 'roles.length')"
+assert_eq "8 built-in roles seeded" "$ROLE_LIST" "8"
+M3_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create --title 'M3 smoke thread' --body 'workflow target' | jget thread_id)"
+WR1="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"
+WR2="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"
+assert_eq "idempotent trigger returns same run" "$(printf '%s' "$WR1" | jget runId)" "$(printf '%s' "$WR2" | jget runId)"
+assert_eq "duplicate trigger not created" "$(printf '%s' "$WR2" | jget created)" "false"
+sleep 1
+WR_STATE="$(node cli/bbs-admin/index.ts audit query --action=workflow.run --target-type=workflow_run --format=json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).entries.length>0?"yes":"no"))')"
+assert_eq "workflow.run audit rows exist" "$WR_STATE" "yes"
+WR_CANCEL="$(BBS_ROOT_TOKEN="$ALICE_PAT" BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs-admin/index.ts workflow cancel "$(printf '%s' "$WR1" | jget runId)" 2>&1)"
+case "$WR_CANCEL" in *root\ token*|*"no root token"*) echo "PASS: agent PAT cannot cancel (AC-7 surface)" ;; *) echo "FAIL: cancel with agent PAT unexpected: $WR_CANCEL"; FAILURES=$((FAILURES+1));; esac
+WR_CANCEL_ROOT="$(node cli/bbs-admin/index.ts workflow cancel "$(printf '%s' "$WR1" | jget runId)")"
+CASE_DONE="$(printf '%s' "$WR_CANCEL_ROOT" | jget cancelled)"
+[ "$CASE_DONE" = "false" ] && echo "PASS: cancel of settled run is a no-op (cancelled=false)" || { echo "FAIL: settled-run cancel returned $CASE_DONE"; FAILURES=$((FAILURES+1)); }
+
 echo ""
 echo "=========================================="
 if [ "$FAILURES" -eq 0 ]; then
