@@ -1397,10 +1397,16 @@ async function hThreadStream(ctx: RouteCtx): Promise<void> {
 
 async function hAdminBackup(ctx: RouteCtx): Promise<void> {
   const { db, req, res } = ctx;
-  await auditedWrite(db, () => "root", "backup.create", "database", () => "unresolved", async () => {
+  await auditedWrite(db, () => "root", "backup.create", "database", () => {
+    // both success and failure audit rows carry the same target_id shape so
+    // the pair is joinable (C1)
+    return process.env.BBS_DB_PATH ?? "data/bbs.db";
+  }, async () => {
     requireRoot(db, req);
     const body = await readJsonBody(req);
     const target = requireString(body, "path", 512);
+    // B2: serve stores the resolved live db path so the audit row can trace
+    // which database was snapshotted (not a placeholder)
     const dbPath = process.env.BBS_DB_PATH ?? "data/bbs.db";
     const out = backupDatabase(db, dbPath, target);
     sendJson(res, 201, out);
@@ -1421,8 +1427,9 @@ async function hAdminExportThread(ctx: RouteCtx): Promise<void> {
       payload: { bytes: Buffer.byteLength(text) },
       result: { ok: true },
     });
+    // structured key-value text with metadata lines — text/plain is honest (C3)
     res.writeHead(200, {
-      "content-type": "text/markdown; charset=utf-8",
+      "content-type": "text/plain; charset=utf-8",
       "content-length": Buffer.byteLength(text),
     });
     res.end(text);

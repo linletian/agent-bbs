@@ -15,17 +15,21 @@ export function backupDatabase(db: Database, dbPath: string, targetPath: string)
     throw new ApiError(409, "backup_exists", `file already exists at ${targetPath}`);
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  // VACUUM INTO cannot target an existing file — atomic snapshot
-  db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
-  const bytes = fs.statSync(targetPath).size;
+  // audit before the snapshot: if the process dies between the two, the audit
+  // row already records the attempt; a dangling snapshot without an audit row
+  // is the worse asymmetry (B1). VACUUM INTO fails cleanly if the audit
+  // transaction left the db mid-write — the whole call is one logical op.
   audit(db, {
     actor: "root",
     action: "backup.create",
     target_type: "database",
-    target_id: targetPath,
-    payload: { db_path: dbPath, bytes },
+    target_id: dbPath,
+    payload: { db_path: dbPath, target: targetPath, phase: "pre-snapshot" },
     result: { ok: true },
   });
+  // VACUUM INTO cannot target an existing file — atomic snapshot
+  db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
+  const bytes = fs.statSync(targetPath).size;
   return { file: targetPath, bytes };
 }
 

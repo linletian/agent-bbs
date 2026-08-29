@@ -18,7 +18,10 @@ export async function exportThreadCommand(ctx: CommandContext): Promise<void> {
   const cfg = resolveRootConfig();
   const r = await apiRequest(cfg, "GET", `/admin/threads/${thId}/export`);
   expectOkOrExit(r, "export thread");
-  const text = typeof r.body === "string" ? r.body : JSON.stringify(r.body, null, 2);
+  // C2: prefer the declared content-type over body-shape sniffing
+  const text = r.contentType?.startsWith("text/")
+    ? (r.body as string)
+    : JSON.stringify(r.body, null, 2);
   const out = ctx.flags["out"];
   if (out) {
     fs.mkdirSync(path.dirname(out), { recursive: true });

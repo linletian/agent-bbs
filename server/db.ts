@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type Database = DatabaseSync;
 
-export const APPLICATION_ID = 0x61676262; // "agbb"
+export const APPLICATION_ID = 0x61676262; // "agbb" (1634165346)
 export const USER_VERSION = 2;
 const MIN_SQLITE_VERSION = [3, 40] as const;
 
