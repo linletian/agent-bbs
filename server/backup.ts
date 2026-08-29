@@ -5,7 +5,10 @@ import { audit } from "./audit.ts";
 import { ApiError, tx } from "./http.ts";
 
 // Backup / export / audit archive (architecture.md §T, requirements.md §3.6).
-// Backup = VACUUM INTO: atomic single-file snapshot including audit + seeds.
+// Backup = VACUUM INTO to a temp file + atomic rename (R1): the target path
+// only ever appears fully-formed, and the audit trail records the attempt plus
+// its terminal outcome — a query for backup.create never shows a dangling
+// ok:true row whose snapshot is missing.
 // Archive: Q7 manual-only; the archive action itself is audited. audit_log is
 // append-only by trigger — the archive path briefly drops the DELETE guard and
 // reinstates it in the same transaction.
@@ -15,21 +18,44 @@ export function backupDatabase(db: Database, dbPath: string, targetPath: string)
     throw new ApiError(409, "backup_exists", `file already exists at ${targetPath}`);
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  // audit before the snapshot: if the process dies between the two, the audit
-  // row already records the attempt; a dangling snapshot without an audit row
-  // is the worse asymmetry (B1). VACUUM INTO fails cleanly if the audit
-  // transaction left the db mid-write — the whole call is one logical op.
+  // attempt row first (append-only: the terminal row is a second line, never a rewrite)
   audit(db, {
     actor: "root",
     action: "backup.create",
     target_type: "database",
     target_id: dbPath,
-    payload: { db_path: dbPath, target: targetPath, phase: "pre-snapshot" },
+    payload: { db_path: dbPath, target: targetPath, phase: "attempt" },
     result: { ok: true },
   });
-  // VACUUM INTO cannot target an existing file — atomic snapshot
-  db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
-  const bytes = fs.statSync(targetPath).size;
+  const tmp = `${targetPath}.tmp-${process.pid}`;
+  try {
+    // VACUUM INTO cannot target an existing file — snapshot lands on the tmp
+    // path, then rename publishes it atomically (same filesystem)
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+  } catch (e) {
+    for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`]) {
+      if (fs.existsSync(f)) fs.rmSync(f);
+    }
+    audit(db, {
+      actor: "root",
+      action: "backup.create",
+      target_type: "database",
+      target_id: dbPath,
+      payload: { db_path: dbPath, target: targetPath, phase: "failed", error: String(e) },
+      result: { ok: false, error: "backup_failed" },
+    });
+    throw new ApiError(500, "backup_failed", `snapshot failed: ${String(e)}`);
+  }
+  const bytes = fs.statSync(tmp).size;
+  fs.renameSync(tmp, targetPath);
+  audit(db, {
+    actor: "root",
+    action: "backup.create",
+    target_type: "database",
+    target_id: dbPath,
+    payload: { db_path: dbPath, target: targetPath, phase: "completed", bytes },
+    result: { ok: true },
+  });
   return { file: targetPath, bytes };
 }
 
@@ -73,16 +99,10 @@ END;`);
   return { archived: rows.length, file };
 }
 
-export interface ExportedThread {
-  title: string;
-  id: string;
-  state: string;
-  owner_agent_id: string;
-  created_at: number;
-  posts: Array<{ seq: number; id: string; author_kind: string; author: string; pinned: boolean; created_at: string; body: string }>;
-}
-
-/** Structured, portable single-thread export (requirements.md §3.6). */
+/**
+ * Structured, portable single-thread export (requirements.md §3.6).
+ * Flat key-value metadata + post sections — text/plain by contract.
+ */
 export function exportThreadText(db: Database, threadId: string): string {
   const thread = db.prepare("SELECT id, owner_agent_id, title, state, created_at FROM threads WHERE id = ?").get(threadId) as
     | { id: string; owner_agent_id: string; title: string; state: string; created_at: number }

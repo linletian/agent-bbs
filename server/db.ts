@@ -6,6 +6,10 @@ export type Database = DatabaseSync;
 
 export const APPLICATION_ID = 0x61676262; // "agbb" (1634165346)
 export const USER_VERSION = 2;
+
+/** Resolved live db path — written by serve at boot, read by admin ops (R2:
+ * module singleton instead of process.env so nothing else misreads BBS_DB_PATH). */
+export const currentDbPath: { value: string } = { value: "" };
 const MIN_SQLITE_VERSION = [3, 40] as const;
 
 const SCHEMA_DIR = path.resolve(import.meta.dirname, "../schema");

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Database } from "./db.ts";
+import { currentDbPath } from "./db.ts";
 import {
   agentScopes,
   authenticateAgent,
@@ -1400,14 +1401,12 @@ async function hAdminBackup(ctx: RouteCtx): Promise<void> {
   await auditedWrite(db, () => "root", "backup.create", "database", () => {
     // both success and failure audit rows carry the same target_id shape so
     // the pair is joinable (C1)
-    return process.env.BBS_DB_PATH ?? "data/bbs.db";
+    return currentDbPath.value || "data/bbs.db";
   }, async () => {
     requireRoot(db, req);
     const body = await readJsonBody(req);
     const target = requireString(body, "path", 512);
-    // B2: serve stores the resolved live db path so the audit row can trace
-    // which database was snapshotted (not a placeholder)
-    const dbPath = process.env.BBS_DB_PATH ?? "data/bbs.db";
+    const dbPath = currentDbPath.value || "data/bbs.db";
     const out = backupDatabase(db, dbPath, target);
     sendJson(res, 201, out);
   });

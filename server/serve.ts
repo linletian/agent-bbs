@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
-import { openDatabase } from "./db.ts";
+import { openDatabase, currentDbPath } from "./db.ts";
 import { bootstrapOwner } from "./auth.ts";
 import { routeRequest } from "./routes.ts";
 import { noteRequest } from "./statusboard.ts";
@@ -28,8 +28,8 @@ export function pidFilePath(dbPath: string): string {
 
 export async function serve(opts: ServeOptions): Promise<void> {
   const db = openDatabase(opts.dbPath);
-  // resolved live db path — backup audit rows trace the actual snapshotted file (B2)
-  process.env.BBS_DB_PATH = path.resolve(opts.dbPath);
+  // resolved live db path for admin ops (backup audit rows trace the actual file)
+  currentDbPath.value = path.resolve(opts.dbPath);
   const rootToken = bootstrapOwner(db);
   const seeded = runSeeds(db);
   if (seeded > 0) {
