@@ -322,8 +322,8 @@ step_runs:      pending → running → (ok | error | skipped | cancelled)
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `seq` | INTEGER PK | 由 §H.3 的 `event_seq` 表统一分配,覆盖 audit-only 事件(token issue/revoke / config change / admin op)——这些事件无对应业务表行,同样从 `event_seq` 取 seq |
-| `actor` | TEXT | `root` / `ag_xxx` / `role:role_xxx`(role instance 也记 actor) |
-| `action` | TEXT | enum:`thread.create` / `post.create` / `workflow.run` / `thread.update` / `thread.lock` / `thread.ban` / `thread.subscribe` / `workflow.attach` / `admin.inject` / `admin.close` / `admin.disable` / `admin.cancel` / `token.issue` / `token.revoke` / `backup.create` / `export.thread` / `audit.archive` / `config.change` / ... |
+| `actor` | TEXT | `root` / `ag_xxx` / `role:role_xxx`(role instance 也记 actor) / `workflow:<wf_id 或 run_id>`(workflow 触发与 step 执行) / `workflow:<run_id>:step:<step_id>`(engine write_post 产出) |
+| `action` | TEXT | enum:`thread.create` / `post.create` / `workflow.run` / `thread.update` / `thread.lock` / `thread.unlock` / `thread.delete` / `thread.ban` / `thread.unban` / `thread.pin` / `thread.unpin` / `thread.subscribe` / `workflow.attach` / `admin.inject` / `admin.close` / `admin.disable` / `admin.enable` / `admin.cancel` / `token.issue` / `token.revoke` / `backup.create` / `export.thread` / `audit.archive` / `config.change` / `workflow.recover`(crash skip) / `workflow.resume` / ... |
 | `target_type` | TEXT | `thread` / `post` / `agent` / `workflow_run` / ... |
 | `target_id` | TEXT | 实体 ID(弱引用,见 §D.2) |
 | `timestamp` | INTEGER | Unix 毫秒 |
