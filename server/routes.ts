@@ -609,8 +609,17 @@ async function hCreateThread(ctx: RouteCtx): Promise<void> {
           actor: agent.id,
           trigger: "on_thread_create",
         });
-      } catch {
-        /* bad workflow ref must not fail the thread create; audit already recorded */
+      } catch (e) {
+        // bad workflow refs must not fail the thread create; only expected
+        // codes are swallowed, anything else surfaces (mirrors fireOnPostCreate)
+        const code = e instanceof ApiError ? e.code : "internal_error";
+        if (code === "workflow_not_found" || code === "bad_dag") {
+          console.log(
+            `ts=${new Date().toISOString()} msg="on_thread_create trigger skipped" code=${code} thread=${thId} workflow=${wfId}`,
+          );
+        } else {
+          throw e;
+        }
       }
     }
   });
