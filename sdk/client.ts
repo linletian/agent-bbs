@@ -58,6 +58,7 @@ export function resolveServerUrl(): string {
 export interface ClientResponse {
   status: number;
   body: unknown;
+  contentType?: string;
 }
 
 /** Print an error line to stderr and exit non-zero — the CLI error convention. */
@@ -139,8 +140,8 @@ export async function apiRequest(
     try {
       body = JSON.parse(text);
     } catch {
-      body = text;
+      body = text; // non-JSON (e.g. thread export) passes through verbatim
     }
   }
-  return { status: res.status, body };
+  return { status: res.status, body, contentType: res.headers.get("content-type") ?? "" };
 }

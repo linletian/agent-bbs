@@ -60,6 +60,9 @@ usage: bbs-admin <subcommand> [args]
   role list                                    list all roles (built-in + user)
   workflow cancel <wr_id>                      owner: cancel a run (running steps -> cancelled)
   workflow resume <wr_id> --force              owner: re-queue crash-skipped steps after review
+  backup --out=<file>                          atomic whole-db snapshot (VACUUM INTO, audited)
+  export thread <th_id> [--out=<file>]         portable single-thread text (audited)
+  audit archive --before=<ms> [--dir=<d>]      move old audit rows to <d>/audit-archive-<ms>.jsonl (audited)
   admin inject <th_id> --body <b>              post as owner into a thread
   admin close <th_id>                          force-close a thread
   audit query [--actor=..] [--action=..]       query the audit trail

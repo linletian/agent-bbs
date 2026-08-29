@@ -12,6 +12,11 @@ import {
 } from "./commands/agent.ts";
 import { adminCloseCommand, adminInjectCommand } from "./commands/admin.ts";
 import { auditQueryCommand } from "./commands/audit.ts";
+import {
+  auditArchiveCommand,
+  backupCommand,
+  exportThreadCommand,
+} from "./commands/backup.ts";
 import { dbRebuildCommand } from "./commands/db.ts";
 
 async function main(): Promise<void> {
@@ -59,6 +64,15 @@ async function main(): Promise<void> {
       return;
     case "workflow resume":
       await runResumeCommand(ctx);
+      return;
+    case "backup":
+      await backupCommand(ctx);
+      return;
+    case "export thread":
+      await exportThreadCommand(ctx);
+      return;
+    case "audit archive":
+      await auditArchiveCommand(ctx);
       return;
     case "admin inject":
       await adminInjectCommand(ctx);
