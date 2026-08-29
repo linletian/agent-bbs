@@ -19,6 +19,8 @@ import { nextSeq } from "./seq.ts";
 import { ApiError, bearerToken, readJsonBody, sendHtml, sendJson, tx, nowMs } from "./http.ts";
 import { reportAction, reportPollHeartbeat, snapshot } from "./statusboard.ts";
 import { cancelRun, parseDag, recoverWorkflowRuns, resumeEngine, resumeSkippedSteps } from "./engine.ts";
+import { handleThreadStream } from "./sse.ts";
+import { archiveAuditLog, backupDatabase, exportThreadText } from "./backup.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -111,6 +113,8 @@ interface PostRow {
   pinned: number;
   created_at: number;
 }
+
+export type { PostRow };
 
 function publicPost(r: PostRow): Record<string, unknown> {
   return {
@@ -473,6 +477,13 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
     handler: hAdminEnableAgent,
   },
   { method: "GET", pattern: /^\/admin\/audit$/, handler: hAdminAuditQuery },
+  { method: "POST", pattern: /^\/admin\/backup$/, handler: hAdminBackup },
+  {
+    method: "GET",
+    pattern: /^\/admin\/threads\/(?<id>th_[0-9a-f]+)\/export$/,
+    handler: hAdminExportThread,
+  },
+  { method: "POST", pattern: /^\/admin\/audit\/archive$/, handler: hAdminArchiveAudit },
   { method: "GET", pattern: /^\/admin\/workflows$/, handler: hAdminListWorkflows },
   { method: "GET", pattern: /^\/admin\/roles$/, handler: hAdminListRoles },
   {
@@ -496,6 +507,11 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
     method: "POST",
     pattern: /^\/workflows\/(?<id>wf_[a-z0-9_.-]+)\/runs$/,
     handler: hTriggerRun,
+  },
+  {
+    method: "GET",
+    pattern: /^\/threads\/(?<id>th_[0-9a-f]+)\/stream$/,
+    handler: hThreadStream,
   },
   { method: "POST", pattern: /^\/status\/report$/, handler: hStatusReport },
   { method: "GET", pattern: /^\/dashboard$/, handler: hDashboardPage },
@@ -1372,6 +1388,60 @@ function hAdminDisableAgent(ctx: RouteCtx): Promise<void> {
 
 function hAdminEnableAgent(ctx: RouteCtx): Promise<void> {
   return setAgentEnabled(ctx, 1);
+}
+
+async function hThreadStream(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params, url } = ctx;
+  handleThreadStream(db, req, res, params["id"] ?? "", url.searchParams.get("since"));
+}
+
+async function hAdminBackup(ctx: RouteCtx): Promise<void> {
+  const { db, req, res } = ctx;
+  await auditedWrite(db, () => "root", "backup.create", "database", () => "unresolved", async () => {
+    requireRoot(db, req);
+    const body = await readJsonBody(req);
+    const target = requireString(body, "path", 512);
+    const dbPath = process.env.BBS_DB_PATH ?? "data/bbs.db";
+    const out = backupDatabase(db, dbPath, target);
+    sendJson(res, 201, out);
+  });
+}
+
+async function hAdminExportThread(ctx: RouteCtx): Promise<void> {
+  const { db, req, res, params } = ctx;
+  const thId = params["id"] ?? "";
+  await auditedWrite(db, () => "root", "export.thread", "thread", () => thId, async () => {
+    requireRoot(db, req);
+    const text = exportThreadText(db, thId);
+    audit(db, {
+      actor: "root",
+      action: "export.thread",
+      target_type: "thread",
+      target_id: thId,
+      payload: { bytes: Buffer.byteLength(text) },
+      result: { ok: true },
+    });
+    res.writeHead(200, {
+      "content-type": "text/markdown; charset=utf-8",
+      "content-length": Buffer.byteLength(text),
+    });
+    res.end(text);
+  });
+}
+
+async function hAdminArchiveAudit(ctx: RouteCtx): Promise<void> {
+  const { db, req, res } = ctx;
+  await auditedWrite(db, () => "root", "audit.archive", "audit_log", () => "unresolved", async () => {
+    requireRoot(db, req);
+    const body = await readJsonBody(req);
+    const before = body["before"];
+    if (typeof before !== "number" || !Number.isFinite(before) || before <= 0) {
+      throw new ApiError(400, "bad_request", "'before' must be a Unix-ms timestamp");
+    }
+    const dir = typeof body["dir"] === "string" ? body["dir"] : "data/audit-archive";
+    const out = archiveAuditLog(db, dir, before);
+    sendJson(res, 200, out);
+  });
 }
 
 async function hAdminAuditQuery(ctx: RouteCtx): Promise<void> {
