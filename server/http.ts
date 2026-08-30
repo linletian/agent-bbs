@@ -3,11 +3,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Set when the failing operation already wrote its own audit row —
+   * auditedWrite skips the outer failure row to keep one terminal row per attempt. */
+  readonly alreadyAudited?: boolean;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, alreadyAudited = false) {
     super(message);
     this.status = status;
     this.code = code;
+    this.alreadyAudited = alreadyAudited;
   }
 }
 

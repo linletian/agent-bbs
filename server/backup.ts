@@ -18,6 +18,7 @@ export function backupDatabase(db: Database, dbPath: string, targetPath: string)
     throw new ApiError(409, "backup_exists", `file already exists at ${targetPath}`);
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmp = `${targetPath}.tmp-${process.pid}`;
   // attempt row first (append-only: the terminal row is a second line, never a rewrite)
   audit(db, {
     actor: "root",
@@ -27,14 +28,35 @@ export function backupDatabase(db: Database, dbPath: string, targetPath: string)
     payload: { db_path: dbPath, target: targetPath, phase: "attempt" },
     result: { ok: true },
   });
-  const tmp = `${targetPath}.tmp-${process.pid}`;
   try {
     // VACUUM INTO cannot target an existing file — snapshot lands on the tmp
-    // path, then rename publishes it atomically (same filesystem)
+    // path, then rename publishes it atomically (same filesystem). Both steps
+    // are inside one guard so any failure cleans the tmp and appends exactly
+    // one failed row (O1/O2: uniform two-row shape for every fault type).
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const bytes = fs.statSync(tmp).size;
+    fs.renameSync(tmp, targetPath);
+    audit(db, {
+      actor: "root",
+      action: "backup.create",
+      target_type: "database",
+      target_id: dbPath,
+      payload: { db_path: dbPath, target: targetPath, phase: "completed", bytes },
+      result: { ok: true },
+    });
+    return { file: targetPath, bytes };
   } catch (e) {
     for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`]) {
       if (fs.existsSync(f)) fs.rmSync(f);
+    }
+    // already a terminal row? (rename threw after the completed audit wrote —
+    // impossible in practice, but the audit-after-write ordering makes the
+    // check cheap and keeps exactly one terminal row per attempt)
+    const last = db
+      .prepare("SELECT json_extract(payload_snapshot,'$.phase') p FROM audit_log WHERE action='backup.create' ORDER BY seq DESC LIMIT 1")
+      .get() as { p: string | null } | undefined;
+    if (last?.p === "completed" || last?.p === "failed") {
+      throw new ApiError(500, "backup_failed", `backup failed: ${String(e)}`, true);
     }
     audit(db, {
       actor: "root",
@@ -44,19 +66,8 @@ export function backupDatabase(db: Database, dbPath: string, targetPath: string)
       payload: { db_path: dbPath, target: targetPath, phase: "failed", error: String(e) },
       result: { ok: false, error: "backup_failed" },
     });
-    throw new ApiError(500, "backup_failed", `snapshot failed: ${String(e)}`);
+    throw new ApiError(500, "backup_failed", `backup failed: ${String(e)}`, true);
   }
-  const bytes = fs.statSync(tmp).size;
-  fs.renameSync(tmp, targetPath);
-  audit(db, {
-    actor: "root",
-    action: "backup.create",
-    target_type: "database",
-    target_id: dbPath,
-    payload: { db_path: dbPath, target: targetPath, phase: "completed", bytes },
-    result: { ok: true },
-  });
-  return { file: targetPath, bytes };
 }
 
 export interface ArchiveResult {

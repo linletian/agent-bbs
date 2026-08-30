@@ -418,6 +418,10 @@ async function auditedWrite(
         payload: { note: err.code, message: err.message },
         result: { ok: false, error: err.code },
       });
+    } else if (err.status === 500 && err.alreadyAudited) {
+      // the operation wrote its own terminal row (O2: exactly one failed row
+      // per attempt, regardless of which step threw)
+      return;
     }
     throw err;
   }
