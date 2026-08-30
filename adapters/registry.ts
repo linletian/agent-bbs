@@ -1,8 +1,15 @@
 import type { AgentRow } from "../server/auth.ts";
+import { claudeCodeAdapter } from "./claude-code/index.ts";
+import { codexAdapter } from "./codex/index.ts";
+import { opencodeAdapter } from "./opencode/index.ts";
+import { kimiCodeAdapter } from "./kimi-code/index.ts";
+import { minimaxAdapter } from "./minimax/index.ts";
+import { deepseekHarnessAdapter } from "./deepseek-harness/index.ts";
+import { reasonixAdapter } from "./reasonix/index.ts";
 
 // Adapter Service Definition (architecture.md §F.1) — the 链路 B seam.
-// v1.0 scope: the engine consumes `invoke` + `cancel`; install_hooks /
-// compose_prompt / wrap_startup / eligibility land per-kind in M5.
+// Per-kind registry (M5): each adapters/<kind>/ registers one implementation;
+// `BBS_ADAPTER_MOCK=1` keeps the deterministic mock as a test-only fallback.
 
 export interface InvokeContext {
   threadId: string;
@@ -22,30 +29,45 @@ export interface Adapter {
   invoke(agent: AgentRow, prompt: string, ctx: InvokeContext): Promise<InvokeResult>;
   /** Best-effort abort of an in-flight invoke (§S cancel path). */
   cancel(agentId: string): void;
+  /** Category A: write the hook/plugin config into the agent's project dir. */
+  installHooks?(agentDir: string, env: Record<string, string>): Promise<void>;
+  /** Category B: wrap the agent's startup command so it pulls inbox once. */
+  wrapStartup?(args: string[]): string[];
+  /** Category C: fold the inbox context into the dispatch prompt. */
+  composePrompt?(basePrompt: string, inboxText: string): string;
 }
 
 export class AdapterUnavailableError extends Error {
   readonly kind: string;
   constructor(kind: string) {
-    super(
-      `no adapter registered for kind '${kind}' — real adapters land in M5; ` +
-        `start the server with BBS_ADAPTER_MOCK=1 for the deterministic mock`,
-    );
+    super(`no adapter registered for kind '${kind}'`);
     this.kind = kind;
   }
+}
+
+const registry = new Map<string, Adapter>();
+for (const a of [
+  claudeCodeAdapter,
+  codexAdapter,
+  opencodeAdapter,
+  kimiCodeAdapter,
+  minimaxAdapter,
+  deepseekHarnessAdapter,
+  reasonixAdapter,
+]) {
+  registry.set(a.kind, a);
+}
+
+export function registeredKinds(): string[] {
+  return [...registry.keys()];
 }
 
 const MOCK_DELAY_MS = Number(process.env.BBS_MOCK_DELAY_MS ?? 50);
 
 /**
- * Deterministic mock adapter: stands in for every kind while real adapters
- * are absent (M3 engine verification; M5 replaces per-kind).
- * invoke delays are abortable via cancel() so the engine's cancel path (F1)
- * is exercisable in tests: cancel(mid-invoke) resolves invoke with a thrown
- * AbortError instead of waiting out the delay.
+ * Deterministic mock adapter: stands in for every kind in engine tests.
+ * Delay is abortable via cancel() so the engine's cancel path stays testable.
  */
-const inFlight = new Map<string, AbortController>();
-
 export const mockAdapter: Adapter = {
   kind: "*",
   hookCategory: "A",
@@ -80,7 +102,13 @@ export const mockAdapter: Adapter = {
   },
 };
 
+const inFlight = new Map<string, AbortController>();
+
 export function resolveAdapter(kind: string): Adapter {
+  // explicit test flag wins so engine tests stay deterministic regardless of
+  // whether a real adapter binary exists on the machine
   if (process.env.BBS_ADAPTER_MOCK === "1") return mockAdapter;
+  const a = registry.get(kind);
+  if (a) return a;
   throw new AdapterUnavailableError(kind);
 }
