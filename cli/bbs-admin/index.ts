@@ -4,6 +4,7 @@ import { serveCommand, serveStatusCommand } from "./commands/serve.ts";
 import {
   agentIssueCommand,
   agentListCommand,
+  agentRestartCommand,
   agentSetEnabledCommand,
   roleListCommand,
   runCancelCommand,
@@ -49,6 +50,9 @@ async function main(): Promise<void> {
       return;
     case "agent disable":
       await agentSetEnabledCommand(ctx, false);
+      return;
+    case "agent restart":
+      await agentRestartCommand(ctx);
       return;
     case "db rebuild":
       dbRebuildCommand(ctx);

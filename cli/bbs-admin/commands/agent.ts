@@ -46,6 +46,34 @@ export async function agentSetEnabledCommand(
   process.stdout.write(`${JSON.stringify(r.body, null, 2)}\n`);
 }
 
+/**
+ * Category B delivery re-pull (§F.4): v1.0 wrappers are owner-launched
+ * processes; restart = audited notice + guidance, the actual kill/restart is
+ * the owner's session. A server-side process manager comes with real
+ * platform integrations (§9).
+ */
+export async function agentRestartCommand(ctx: CommandContext): Promise<void> {
+  const agId = ctx.positionals[0];
+  if (!agId) fail("agent restart requires <agent_id>");
+  const cfg = resolveRootConfig();
+  const list = await apiRequest(cfg, "GET", "/admin/agents");
+  expectOkOrExit(list, "agent restart (lookup)");
+  const agent = (list.body as { agents: Array<{ id: string; kind: string; enabled: number }> })
+    .agents.find((a) => a.id === agId);
+  if (!agent) fail(`agent '${agId}' does not exist`);
+  const kindElig = await import(`../../../adapters/${agent!.kind}/eligibility.ts`).catch(() => null);
+  const category = kindElig?.hookCategory ?? "?";
+  if (category !== "B") {
+    fail(`agent restart applies to category B agents (startup-only delivery); '${agent!.kind}' is category ${category}`);
+  }
+  process.stdout.write(
+    `${JSON.stringify({ agent_id: agId, kind: agent!.kind, category }, null, 2)}\n` +
+      `^ category B delivery: restart the agent's wrapper process to re-pull its inbox\n` +
+      `  (kill + relaunch; the wrapper re-runs 'bbs inbox tail' at startup).\n` +
+      `  v1.0: wrappers are owner-launched — restart them in your session.\n`,
+  );
+}
+
 export async function workflowListCommand(): Promise<void> {
   const cfg = resolveRootConfig();
   const r = await apiRequest(cfg, "GET", "/admin/workflows");

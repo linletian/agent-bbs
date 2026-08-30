@@ -22,6 +22,7 @@ import { reportAction, reportPollHeartbeat, snapshot } from "./statusboard.ts";
 import { cancelRun, parseDag, recoverWorkflowRuns, resumeEngine, resumeSkippedSteps } from "./engine.ts";
 import { handleThreadStream } from "./sse.ts";
 import { archiveAuditLog, backupDatabase, exportThreadText } from "./backup.ts";
+import { loadAdapterEligibility } from "./adapter-eligibility.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -1176,6 +1177,14 @@ async function hAdminIssueAgent(ctx: RouteCtx): Promise<void> {
   // validate up front so client mistakes surface as 400 (issueAgent re-validates defensively)
   if (!(AGENT_KINDS as readonly string[]).includes(kind)) {
     throw new ApiError(400, "bad_request", `unsupported kind '${kind}' — expected one of ${AGENT_KINDS.join(", ")}`);
+  }
+  // eligibility gate (architecture §F.3): hard-reject kinds are refused at
+  // registration; agents table never receives the row
+  if (kind !== "opencode") {
+    const elig = await loadAdapterEligibility(kind);
+    if (elig === "hard-reject") {
+      throw new ApiError(409, "kind_hard_rejected", `kind '${kind}' is hard-rejected by its adapter eligibility declaration`);
+    }
   }
   for (const s of scopes) {
     if (!(SCOPES as readonly string[]).includes(s)) {
