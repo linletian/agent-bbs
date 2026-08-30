@@ -1,0 +1,7 @@
+== contract: deepseek-harness ==
+  PASS: eligibility declared sanely (conditional)
+  PASS: hookCategory A (turn-boundary hooks)
+  PASS: adapter implements invoke/cancel/invokeTimeoutMs/hookCategory
+  PASS: invoke round-trip produced a reply
+  PASS: category A headless adapter (plugin install deferred to §9)
+  CONTRACT deepseek-harness: ALL PASS

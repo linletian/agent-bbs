@@ -1,0 +1,7 @@
+== contract: codex ==
+  PASS: eligibility declared sanely (eligible)
+  PASS: hookCategory A (turn-boundary hooks)
+  PASS: adapter implements invoke/cancel/invokeTimeoutMs/hookCategory
+  PASS: invoke round-trip produced a reply
+  PASS: category A headless adapter (plugin install deferred to §9)
+  CONTRACT codex: ALL PASS

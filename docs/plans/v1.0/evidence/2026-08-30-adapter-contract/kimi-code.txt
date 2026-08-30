@@ -1,0 +1,7 @@
+== contract: kimi-code ==
+  PASS: eligibility declared sanely (conditional)
+  PASS: hookCategory B (startup-only wrapper)
+  PASS: adapter implements invoke/cancel/invokeTimeoutMs/hookCategory
+  PASS: invoke round-trip produced a reply
+  PASS: category B ships wrapper or headless index
+  CONTRACT kimi-code: ALL PASS

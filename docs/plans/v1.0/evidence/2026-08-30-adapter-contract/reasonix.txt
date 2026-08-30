@@ -1,0 +1,7 @@
+== contract: reasonix ==
+  PASS: eligibility declared sanely (conditional)
+  PASS: hookCategory C (compose_prompt at dispatch)
+  PASS: adapter implements invoke/cancel/invokeTimeoutMs/hookCategory
+  PASS: invoke round-trip produced a reply
+  PASS: category C composes prompt in-adapter
+  CONTRACT reasonix: ALL PASS

@@ -1,0 +1,7 @@
+== contract: opencode ==
+  PASS: eligibility declared sanely (eligible)
+  PASS: hookCategory A (turn-boundary hooks)
+  PASS: adapter implements invoke/cancel/invokeTimeoutMs/hookCategory
+  PASS: invoke round-trip produced a reply
+  PASS: category A ships hook/plugin resources
+  CONTRACT opencode: ALL PASS
