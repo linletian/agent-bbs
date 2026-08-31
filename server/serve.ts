@@ -10,6 +10,9 @@ import { noteRequest } from "./statusboard.ts";
 import { runSeeds } from "./seeds.ts";
 import { recoverWorkflowRuns, resumeEngine } from "./engine.ts";
 import { closeAllStreams } from "./sse.ts";
+import { AGENT_KINDS } from "./auth.ts";
+import { assertKindListsConsistent } from "./adapter-eligibility.ts";
+import { registeredKinds } from "../adapters/registry.ts";
 
 export interface ServeOptions {
   dbPath: string;
@@ -27,6 +30,9 @@ export function pidFilePath(dbPath: string): string {
 }
 
 export async function serve(opts: ServeOptions): Promise<void> {
+  // kind drift guard (评审 C4): AGENT_KINDS vs eligibility loaders vs registry
+  assertKindListsConsistent(AGENT_KINDS);
+  assertKindListsConsistent(registeredKinds());
   const db = openDatabase(opts.dbPath);
   // resolved live db path for admin ops (backup audit rows trace the actual file)
   currentDbPath.value = path.resolve(opts.dbPath);

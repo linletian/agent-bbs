@@ -19,3 +19,16 @@ export async function loadAdapterEligibility(kind: string): Promise<Eligibility>
   const mod = (await import(rel)) as { eligibility?: Eligibility };
   return mod.eligibility ?? "hard-reject";
 }
+
+/** Startup sanity check (评审 C4): the three kind lists must agree. */
+export function assertKindListsConsistent(serverKinds: readonly string[]): void {
+  const dirKinds = Object.keys(KIND_DIRS).sort();
+  const srv = [...serverKinds].sort();
+  const mismatch =
+    dirKinds.length !== srv.length || dirKinds.some((k, i) => k !== srv[i]);
+  if (mismatch) {
+    throw new Error(
+      `kind list drift — adapters: [${dirKinds.join(", ")}] vs server AGENT_KINDS: [${srv.join(", ")}]`,
+    );
+  }
+}
