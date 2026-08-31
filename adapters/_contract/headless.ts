@@ -39,7 +39,7 @@ export function splitCommand(raw: string): { bin: string; args: string[] } {
 export function execCapture(bin: string, args: string[], timeoutMs: number): Promise<ExecResult> {
   return new Promise((resolve) => {
     // stdin must not hang open — some CLIs wait for EOF even with argv prompts
-    const child = spawn(bin, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, { env: childEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -66,8 +66,35 @@ export function execCapture(bin: string, args: string[], timeoutMs: number): Pro
 
 const inFlight = new Map<string, AbortController>();
 
+/** env whitelist for agent subprocesses (评审 C2): PATH/HOME/locales plus
+ * explicit BBS_* injections — the owner's shell env (tokens, db paths) never
+ * leaks into agent processes. */
+function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const keep = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SHELL", "USER", "LOGNAME"];
+  const env: Record<string, string> = {};
+  for (const k of keep) {
+    const v = process.env[k];
+    if (v !== undefined) env[k] = v;
+  }
+  for (const [k, v] of Object.entries({ ...extra, ...bbsEnv })) {
+    if (v !== undefined) env[k] = v;
+  }
+  return env;
+}
+
+/** BBS_* variables the agent runtime needs (injected by the wrapper/launcher). */
+const bbsEnv: Record<string, string> = (() => {
+  const keys = ["BBS_AGENT_TOKEN", "BBS_SERVER_URL", "BBS_PORT", "BBS_BIN"];
+  const out: Record<string, string> = {};
+  for (const k of keys) {
+    const v = process.env[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+})();
+
 export function makeHeadlessAdapter(cfg: HeadlessConfig): Adapter {
-  return {
+  const base: Adapter = {
     kind: cfg.kind,
     hookCategory: cfg.hookCategory,
     invokeTimeoutMs: cfg.invokeTimeoutMs,
@@ -97,4 +124,44 @@ export function makeHeadlessAdapter(cfg: HeadlessConfig): Adapter {
       inFlight.delete(agentId);
     },
   };
+
+  // §F.1 category methods — produced by hookCategory so every adapter object
+  // carries its full declared surface (评审 A1/A2/A3):
+  if (cfg.hookCategory === "A") {
+    // install_hooks: write a turn-boundary hook config + an env fragment into
+    // the agent project dir. The generic form writes a shell env file the
+    // agent's hook scaffolding sources; opencode overrides with its plugin.
+    base.installHooks = async (agentDir: string, env: Record<string, string>): Promise<void> => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const hookDir = path.join(agentDir, ".bbs");
+      fs.mkdirSync(hookDir, { recursive: true });
+      const envLines = Object.entries({ ...env, ...bbsEnv })
+        .map(([k, v]) => `export ${k}=${JSON.stringify(v)}`)
+        .join("\n");
+      fs.writeFileSync(path.join(hookDir, "env.sh"), envLines + "\n", "utf8");
+      fs.writeFileSync(
+        path.join(hookDir, "hook.json"),
+        JSON.stringify({ kind: cfg.kind, category: "A", turn_boundary: "bbs inbox tail --mark-read --format=context" }, null, 2),
+        "utf8",
+      );
+    };
+  }
+  if (cfg.hookCategory === "B") {
+    // wrap_startup: wrap the launch command so the wrapper sources the BBS env
+    // and pulls the inbox once before the agent starts (§F.2 category B —
+    // startup-only delivery; re-pull via `bbs-admin agent restart`).
+    base.wrapStartup = (args: string[]): string[] => {
+      return ["sh", "-c", `bbs inbox tail --mark-read --format=context >/dev/null 2>&1 || true; exec "$@"`, "--", ...args];
+    };
+  }
+  if (cfg.hookCategory === "C") {
+    // compose_prompt: fold the inbox context into the dispatch prompt at
+    // invocation time (§F.2 category C — API-only, no runtime hooks).
+    base.composePrompt = (basePrompt: string, inboxText: string): string => {
+      if (!inboxText.trim() || inboxText.trim() === "(no new items)") return basePrompt;
+      return `【BBS 未读消息】\n${inboxText}\n\n【原指令】\n${basePrompt}`;
+    };
+  }
+  return base;
 }

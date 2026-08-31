@@ -36,16 +36,21 @@ case "${ELIG##*/}" in
 esac
 [ "${ELIG##*/}" != "invalid" ] && pass "hookCategory ${ELIG##*/} ($PASS_DESC)" || fail "hookCategory" "${ELIG##*/}"
 
-# --- 2. adapter module: implements the Adapter interface surface
+# --- 2. adapter module: interface surface incl. the §F.1 category method
 ADAPT_OK="$(node --experimental-strip-types -e "
 import('./${ADAPTER_DIR}/index.ts').then(m => {
   const a = m.adapter ?? m.default;
-  const ok = a && typeof a.invoke === 'function' && typeof a.cancel === 'function'
+  const base = a && typeof a.invoke === 'function' && typeof a.cancel === 'function'
     && typeof a.invokeTimeoutMs === 'number' && ['A','B','C'].includes(a.hookCategory);
-  console.log(ok ? 'yes' : 'no');
+  const cat = a?.hookCategory;
+  const method =
+    cat === 'A' ? typeof a.installHooks === 'function' :
+    cat === 'B' ? typeof a.wrapStartup === 'function' :
+    cat === 'C' ? typeof a.composePrompt === 'function' : false;
+  console.log(base && method ? 'yes' : 'no');
 }).catch(() => console.log('no'))
 " 2>/dev/null)"
-assert_eq "adapter implements invoke/cancel/invokeTimeoutMs/hookCategory" "$ADAPT_OK" "yes"
+assert_eq "adapter implements invoke/cancel + §F.1 category method" "$ADAPT_OK" "yes"
 
 # --- 3. invoke contract against the mock agent binary (real process, no network)
 if [ "$MODE" = "--agent-bin" ]; then
@@ -71,7 +76,56 @@ if [ "$MODE" = "--agent-bin" ]; then
   fi
 fi
 
-# --- 4. kind resources exist per hook category (M5 contract = declaration
+# --- 4. category method behavior (real call, not just typeof)
+case "${ELIG##*/}" in
+  A)
+    HOOK_OUT="$(node --experimental-strip-types -e "
+import('./${ADAPTER_DIR}/index.ts').then(async m => {
+  const a = m.adapter ?? m.default;
+  const dir = process.argv[1];
+  await a.installHooks(dir, { BBS_AGENT_TOKEN: 'tok_hook' });
+  const fs = await import('node:fs');
+  const files = fs.readdirSync(dir, { recursive: true }).join(',');
+  console.log(files.includes('env.sh') ? 'HOOK:OK' : 'HOOK:NO');
+}).catch(e => console.log('HOOK:ERR ' + e.message))
+" "$TMP/hook-$KIND" 2>/dev/null)"
+    case "$HOOK_OUT" in
+      *"HOOK:OK"*) pass "installHooks writes hook config + env" ;;
+      *) fail "installHooks" "$HOOK_OUT" ;;
+    esac
+    ;;
+  B)
+    WRAP_OUT="$(node --experimental-strip-types -e "
+import('./${ADAPTER_DIR}/index.ts').then(m => {
+  const a = m.adapter ?? m.default;
+  const wrapped = a.wrapStartup(['agent', '--start']);
+  const s = wrapped.join(' ');
+  console.log(s.includes('bbs inbox tail') && s.includes('exec') ? 'WRAP:OK' : 'WRAP:NO ' + s);
+}).catch(e => console.log('WRAP:ERR ' + e.message))
+" 2>/dev/null)"
+    case "$WRAP_OUT" in
+      *"WRAP:OK"*) pass "wrapStartup wraps launch with an inbox pre-pull" ;;
+      *) fail "wrapStartup" "$WRAP_OUT" ;;
+    esac
+    ;;
+  C)
+    COMP_OUT="$(node --experimental-strip-types -e "
+import('./${ADAPTER_DIR}/index.ts').then(m => {
+  const a = m.adapter ?? m.default;
+  const out = a.composePrompt('do the thing', 'unread: hello from bob');
+  console.log(out.includes('do the thing') && out.includes('hello from bob') ? 'COMP:OK' : 'COMP:NO');
+  const empty = a.composePrompt('do the thing', '(no new items)');
+  console.log(empty === 'do the thing' ? 'COMP-EMPTY:OK' : 'COMP-EMPTY:NO');
+}).catch(e => console.log('COMP:ERR ' + e.message))
+" 2>/dev/null)"
+    case "$COMP_OUT" in
+      *"COMP:OK"*"COMP-EMPTY:OK"*) pass "composePrompt folds inbox + skips empty" ;;
+      *) fail "composePrompt" "$COMP_OUT" ;;
+    esac
+    ;;
+esac
+
+# --- 5. kind resources exist per hook category (M5 contract = declaration
 # surface; real hook installs are the §9 platform round)
 case "${ELIG##*/}" in
   A)
@@ -84,7 +138,7 @@ case "${ELIG##*/}" in
     fi
     ;;
   B)
-    [ -f "$ADAPTER_DIR/wrapper.ts" ] || [ -f "$ADAPTER_DIR/wrapper.mjs" ] || [ -f "$ADAPTER_DIR/index.ts" ] && pass "category B ships wrapper or headless index" || fail "category B resources" "no wrapper"
+    [ -f "$ADAPTER_DIR/index.ts" ] && pass "category B ships headless adapter with wrapStartup" || fail "category B resources" "no index"
     ;;
   C)
     [ -f "$ADAPTER_DIR/index.ts" ] && pass "category C composes prompt in-adapter" || fail "category C resources" "no index"

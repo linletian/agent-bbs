@@ -19,8 +19,10 @@ export const opencodeAdapter = makeHeadlessAdapter({
   defaultBin: "opencode run --print-logs --model opencode/mimo-v2.5-free",
 });
 
-/** install_hooks: write the plugin file + a .env fragment into the agent dir. */
-export async function installHooks(agentDir: string, env: Record<string, string>): Promise<void> {
+/** install_hooks (§F.1): write the plugin file + env fragment into the agent
+ * dir — the generic headless installHooks is overridden by the spike-verified
+ * plugin form (评审 A3: the method lives ON the adapter object). */
+opencodeAdapter.installHooks = async (agentDir: string, env: Record<string, string>): Promise<void> => {
   const pluginDir = path.join(agentDir, ".opencode", "plugin");
   fs.mkdirSync(pluginDir, { recursive: true });
   fs.copyFileSync(path.join(here, "plugin", "bbs-adapter.js"), path.join(pluginDir, "bbs-adapter.js"));
@@ -28,7 +30,7 @@ export async function installHooks(agentDir: string, env: Record<string, string>
     .map(([k, v]) => `export ${k}=${JSON.stringify(v)}`)
     .join("\n");
   fs.writeFileSync(path.join(agentDir, ".opencode", "bbs-env.sh"), envLines + "\n", "utf8");
-}
+};
 
 /** uninstall: remove both files (spike: load is file-presence based). */
 export function uninstallHooks(agentDir: string): void {
