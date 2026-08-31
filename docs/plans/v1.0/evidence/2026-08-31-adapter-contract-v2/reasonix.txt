@@ -1,0 +1,8 @@
+== contract: reasonix ==
+  PASS: eligibility declared sanely (conditional)
+  PASS: hookCategory C (compose_prompt at dispatch)
+  PASS: adapter implements invoke/cancel + §F.1 category method
+  PASS: invoke round-trip produced a reply
+  PASS: composePrompt folds inbox + skips empty
+  PASS: category C composes prompt in-adapter
+  CONTRACT reasonix: ALL PASS
