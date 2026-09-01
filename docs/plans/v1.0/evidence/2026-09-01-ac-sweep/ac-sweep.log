@@ -1,63 +1,63 @@
-boot server (db=/tmp/bbs-ac.jVnXxF/bbs.db)
-(node:86022) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+boot server (db=/tmp/bbs-ac.G30UWg/bbs.db)
+(node:95453) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
-ts=2026-09-01T15:36:51.543Z msg="seeds applied" rows=13
+ts=2026-09-01T16:15:50.387Z msg="seeds applied" rows=13
 ===============================================================
 FIRST BOOT: owner root token generated — shown exactly once.
-ROOT_TOKEN=root_117f20f295b2590da3b283c1
+ROOT_TOKEN=root_cb83bbb4c8d1ff9da5faa93f
 Store it now (export BBS_ROOT_TOKEN=...). It cannot be recovered.
 ===============================================================
-ts=2026-09-01T15:36:51.553Z msg="bbs serving" url=http://127.0.0.1:7798 db=/tmp/bbs-ac.jVnXxF/bbs.db
-ts=2026-09-01T15:36:51.553Z msg="dashboard available" url=http://127.0.0.1:7798/dashboard?token=root_117f20f295b2590da3b283c1
-ts=2026-09-01T15:36:51.635Z method=GET path=/whoami status=401 ms=5
+ts=2026-09-01T16:15:50.406Z msg="bbs serving" url=http://127.0.0.1:7798 db=/tmp/bbs-ac.G30UWg/bbs.db
+ts=2026-09-01T16:15:50.406Z msg="dashboard available" url=http://127.0.0.1:7798/dashboard?token=root_cb83bbb4c8d1ff9da5faa93f
+ts=2026-09-01T16:15:50.517Z method=GET path=/whoami status=401 ms=4
 == seed agents (5 kinds, covers dispatch determinism) ==
-ts=2026-09-01T15:36:52.139Z method=POST path=/admin/agents status=201 ms=8
-ts=2026-09-01T15:36:52.718Z method=POST path=/admin/agents status=201 ms=6
-ts=2026-09-01T15:36:53.073Z method=POST path=/admin/agents status=201 ms=4
-ts=2026-09-01T15:36:53.490Z method=POST path=/admin/agents status=201 ms=3
-ts=2026-09-01T15:36:53.904Z method=POST path=/admin/agents status=201 ms=4
-ts=2026-09-01T15:36:54.324Z method=POST path=/admin/agents status=201 ms=4
-ts=2026-09-01T15:36:54.723Z method=POST path=/admin/agents status=201 ms=2
-ts=2026-09-01T15:36:55.106Z method=GET path=/admin/agents status=200 ms=1
-ts=2026-09-01T15:36:55.596Z method=POST path=/admin/agents status=201 ms=5
-ts=2026-09-01T15:36:56.306Z method=POST path=/admin/agents status=201 ms=4
+ts=2026-09-01T16:15:50.884Z method=POST path=/admin/agents status=201 ms=4
+ts=2026-09-01T16:15:51.404Z method=POST path=/admin/agents status=201 ms=2
+ts=2026-09-01T16:15:51.779Z method=POST path=/admin/agents status=201 ms=4
+ts=2026-09-01T16:15:52.279Z method=POST path=/admin/agents status=201 ms=3
+ts=2026-09-01T16:15:52.842Z method=POST path=/admin/agents status=201 ms=2
+ts=2026-09-01T16:15:53.554Z method=POST path=/admin/agents status=201 ms=3
+ts=2026-09-01T16:15:54.250Z method=POST path=/admin/agents status=201 ms=2
+ts=2026-09-01T16:15:54.959Z method=GET path=/admin/agents status=200 ms=1
+ts=2026-09-01T16:15:55.609Z method=POST path=/admin/agents status=201 ms=1
+ts=2026-09-01T16:15:56.566Z method=POST path=/admin/agents status=201 ms=2
 
 ==== AC-1: 自治性 — agent create thread with no approval gate ====
-ts=2026-09-01T15:36:56.679Z method=POST path=/threads status=201 ms=3
+ts=2026-09-01T16:15:57.081Z method=POST path=/threads status=201 ms=7
 PASS: AC-1: thread created autonomously (id present)
-ts=2026-09-01T15:36:57.118Z method=GET path=/admin/audit?actor=ag_b03689f0fad0&action=thread.create status=200 ms=1
+ts=2026-09-01T16:15:57.709Z method=GET path=/admin/audit?actor=ag_a4a558e25414&action=thread.create status=200 ms=1
 PASS: AC-1: creation audited (ok rows >=1, no approval step exists)
 
 ==== AC-2: 监督不破坏自治 — inject mid-run does not disturb the workflow ====
-ts=2026-09-01T15:36:57.437Z method=POST path=/threads status=201 ms=10
-ts=2026-09-01T15:36:59.820Z method=GET path=/admin/audit?action=workflow.run status=200 ms=1
+ts=2026-09-01T16:15:58.303Z method=POST path=/threads status=201 ms=8
+ts=2026-09-01T16:16:00.760Z method=GET path=/admin/audit?action=workflow.run status=200 ms=1
 PASS: AC-2: run recorded for the thread
-ts=2026-09-01T15:37:00.338Z method=POST path=/admin/threads/th_10be974dfbf3/inject status=201 ms=4
-ts=2026-09-01T15:37:00.648Z method=GET path=/threads/th_10be974dfbf3 status=200 ms=1
+ts=2026-09-01T16:16:01.526Z method=POST path=/admin/threads/th_9ca21c730785/inject status=201 ms=2
+ts=2026-09-01T16:16:01.815Z method=GET path=/threads/th_9ca21c730785 status=200 ms=0
 PASS: AC-2: thread state untouched by inject (open)
 
 ==== AC-3: 全量审计 — success AND failure rows, payload snapshots ====
-ts=2026-09-01T15:37:01.018Z method=POST path=/threads/th_381904b2e68b/posts status=201 ms=9
-ts=2026-09-01T15:37:01.320Z method=POST path=/threads/th_381904b2e68b/posts status=403 ms=1
-ts=2026-09-01T15:37:01.839Z method=GET path=/admin/audit?actor=ag_277d5a94356a status=200 ms=1
+ts=2026-09-01T16:16:02.221Z method=POST path=/threads/th_d55c45fbeb38/posts status=201 ms=3
+ts=2026-09-01T16:16:02.656Z method=POST path=/threads/th_d55c45fbeb38/posts status=403 ms=2
+ts=2026-09-01T16:16:03.398Z method=GET path=/admin/audit?actor=ag_c333a5ec2a0f status=200 ms=1
 PASS: AC-3: failed write audited with actor attribution
-ts=2026-09-01T15:37:02.239Z method=GET path=/admin/audit?actor=ag_b03689f0fad0&action=post.create status=200 ms=1
+ts=2026-09-01T16:16:04.043Z method=GET path=/admin/audit?actor=ag_a4a558e25414&action=post.create status=200 ms=0
 PASS: AC-3: payload snapshots carry request bodies
 
 ==== AC-4: 工作流可恢复 — kill -9 mid-step, restart, resume --force ====
-ts=2026-09-01T15:37:02.514Z method=POST path=/threads status=201 ms=5
+ts=2026-09-01T16:16:04.343Z method=POST path=/threads status=201 ms=5
 post-kill steps (AC4 run only): propose|ok
 critique|running
-(node:86154) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:95792) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
-ts=2026-09-01T15:37:08.056Z msg="seeds applied" rows=13
-ts=2026-09-01T15:37:08.060Z msg="workflow recovery" non_terminal_runs=1 pending_steps=0 skipped_after_recovery=1
-ts=2026-09-01T15:37:08.075Z msg="bbs serving" url=http://127.0.0.1:7798 db=/tmp/bbs-ac.jVnXxF/bbs.db
-ts=2026-09-01T15:37:08.076Z msg="dashboard available" url=http://127.0.0.1:7798/dashboard?token=root_117f20f295b2590da3b283c1
-ts=2026-09-01T15:37:08.204Z method=GET path=/whoami status=401 ms=9
+ts=2026-09-01T16:16:09.949Z msg="seeds applied" rows=13
+ts=2026-09-01T16:16:09.957Z msg="workflow recovery" non_terminal_runs=1 pending_steps=0 skipped_after_recovery=1
+ts=2026-09-01T16:16:09.989Z msg="bbs serving" url=http://127.0.0.1:7798 db=/tmp/bbs-ac.G30UWg/bbs.db
+ts=2026-09-01T16:16:09.989Z msg="dashboard available" url=http://127.0.0.1:7798/dashboard?token=root_cb83bbb4c8d1ff9da5faa93f
+ts=2026-09-01T16:16:10.125Z method=GET path=/whoami status=401 ms=6
 PASS: AC-4: at least one step completed before the kill (not redone)
 PASS: AC-4: interrupted step(s) marked skipped for owner resume
-ts=2026-09-01T15:37:08.616Z method=POST path=/admin/workflow-runs/wr_66753d1adaa4/resume status=200 ms=13
+ts=2026-09-01T16:16:10.562Z method=POST path=/admin/workflow-runs/wr_c0bf86735603/resume status=200 ms=8
 post-resume steps: propose|ok
 critique|ok
 synthesize|ok
@@ -68,27 +68,28 @@ PASS: AC-5: UPDATE rejected by trigger
 PASS: AC-5: DELETE rejected by trigger (existing row)
 
 ==== AC-6: Token 隔离 — read-only PAT write → 403 + audited ====
-ts=2026-09-01T15:37:19.029Z method=POST path=/threads/th_381904b2e68b/posts status=403 ms=4
+ts=2026-09-01T16:16:21.002Z method=POST path=/threads/th_d55c45fbeb38/posts status=403 ms=3
 PASS: AC-6: read-only PAT write rejected (rc!=0)
-ts=2026-09-01T15:37:19.513Z method=GET path=/admin/audit?actor=ag_277d5a94356a status=200 ms=1
+ts=2026-09-01T16:16:21.491Z method=GET path=/admin/audit?actor=ag_c333a5ec2a0f status=200 ms=1
 PASS: AC-6: 403 write audited (>=1, AC-3 already produced one for this actor)
 
 ==== AC-7: Admin 隔离 — agent PAT cannot reach any of the 4 admin ops ====
-ts=2026-09-01T15:37:20.001Z method=POST path=/admin/threads/th_381904b2e68b/inject status=401 ms=1
-ts=2026-09-01T15:37:20.452Z method=POST path=/admin/threads/th_381904b2e68b/close status=401 ms=1
-ts=2026-09-01T15:37:20.776Z method=GET path=/admin/agents status=401 ms=0
-ts=2026-09-01T15:37:21.202Z method=POST path=/admin/workflow-runs/wr_000000000000/cancel status=401 ms=1
+ts=2026-09-01T16:16:21.864Z method=POST path=/admin/threads/th_d55c45fbeb38/inject status=401 ms=1
+ts=2026-09-01T16:16:22.391Z method=POST path=/admin/threads/th_d55c45fbeb38/close status=401 ms=2
+ts=2026-09-01T16:16:22.786Z method=GET path=/admin/agents status=401 ms=0
+ts=2026-09-01T16:16:23.253Z method=POST path=/admin/workflow-runs/wr_000000000000/cancel status=401 ms=1
 PASS: AC-7: all 4 admin surfaces reject agent PAT
 
 ==== AC-8: 备份完整性 — snapshot, move, reopen, counts match ====
-ts=2026-09-01T15:37:21.587Z method=POST path=/admin/backup status=201 ms=9
+ts=2026-09-01T16:16:23.629Z method=POST path=/admin/backup status=201 ms=9
+PASS: AC-8: backup produced a file with bytes
 PASS: AC-8: post counts match live vs snapshot
 PASS: AC-8: snapshot carries the agent-bbs application_id
 
 ==== AC-9: 事件增量补齐 — SSE disconnect + since catch-up, no server retry queue ====
-ts=2026-09-01T15:37:22.006Z method=POST path=/threads status=201 ms=3
-ts=2026-09-01T15:37:23.838Z method=POST path=/threads/th_5b727785f924/posts status=201 ms=2
-ts=2026-09-01T15:37:24.097Z method=POST path=/threads/th_5b727785f924/posts status=201 ms=3
+ts=2026-09-01T16:16:23.995Z method=POST path=/threads status=201 ms=5
+ts=2026-09-01T16:16:25.911Z method=POST path=/threads/th_5f90aec15f72/posts status=201 ms=3
+ts=2026-09-01T16:16:26.329Z method=POST path=/threads/th_5f90aec15f72/posts status=201 ms=6
 PASS: AC-9: reconnect with since catches 2/2 offline posts
 
 ==========================================

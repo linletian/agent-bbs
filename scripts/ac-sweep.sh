@@ -38,6 +38,7 @@ ok() { echo "PASS: $1" | tee -a "$LOG"; }
 bad() { echo "FAIL: $1" | tee -a "$LOG"; FAILURES=$((FAILURES+1)); }
 assert_eq() { [ "$2" = "$3" ] && ok "$1" || bad "$1 (got '$2' want '$3')"; }
 assert_ne() { [ "$2" != "$3" ] && ok "$1" || bad "$1 (got '$2' want NOT '$3')"; }
+assert_match() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 ('$2' lacks '$3')";; esac; }
 
 echo "AC sweep log → $LOG"
 echo "boot server (db=$DB)" | tee -a "$LOG"

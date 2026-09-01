@@ -73,7 +73,10 @@ export const mockAdapter: Adapter = {
   hookCategory: "A",
   invokeTimeoutMs: 60_000,
   async invoke(agent, prompt, ctx) {
-    const delayMs = Number(process.env.BBS_MOCK_DELAY_MS ?? 50);
+    // clamp the scripted delay under the mock's own timeout so an inflated
+    // BBS_MOCK_DELAY_MS can never outlive the invoke's cancellation window
+    // (评审 #3): mock must always finish inside invokeTimeoutMs.
+    const delayMs = Math.min(Number(process.env.BBS_MOCK_DELAY_MS ?? 50), this.invokeTimeoutMs * 0.8);
     const ac = new AbortController();
     inFlight.set(agent.id, ac);
     try {

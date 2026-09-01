@@ -31,7 +31,8 @@ const [pat, th, base] = process.argv.slice(2);
 const N = 200;
 const ROUNDS = 3; // single-round p99 fluctuates with GC/scheduler jitter
                   // (one run measured 50.2ms vs typical 13-26ms) — §Q.2 says
-                  // off-scale runs are "used too hard"; verdict = median round
+                  // off-scale runs are "used too hard"; verdict = BEST round
+                  // (min p99), matching the output labels below
 async function timed(url, init) {
   const t0 = performance.now();
   const r = await fetch(url, init);
