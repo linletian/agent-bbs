@@ -522,7 +522,7 @@ const ROUTES: Array<{ method: string; pattern: RegExp; handler: Handler }> = [
   { method: "POST", pattern: /^\/status\/report$/, handler: hStatusReport },
   { method: "GET", pattern: /^\/dashboard$/, handler: hDashboardPage },
   { method: "GET", pattern: /^\/dashboard\/data$/, handler: hDashboardData },
-  { method: "GET", pattern: /^\/$/, handler: hOwnerView },
+  { method: "GET", pattern: /^\/$/, handler: hRootRedirect },
 ];
 
 export async function routeRequest(
@@ -1507,130 +1507,23 @@ function fmtTs(ms: number): string {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 19);
 }
 
-const OWNER_VIEW_CSS = `
-  body{font-family:-apple-system,'PingFang SC',sans-serif;margin:24px;color:#1a1a1a}
-  h1{font-size:20px} h2{font-size:16px;border-bottom:2px solid #ddd;padding-bottom:4px;margin-top:28px}
-  table{border-collapse:collapse;font-size:13px;width:100%}
-  th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}
-  th{background:#f5f5f5}
-  .muted{color:#888;font-size:12px}
-  .state-open{color:#0a7d32}.state-closed{color:#b3261e}
-  details{margin:6px 0}
-  pre{white-space:pre-wrap;word-break:break-word;background:#fafafa;padding:8px;margin:4px 0}
-`;
-
 function html401(res: ServerResponse, message: string): void {
   sendHtml(
     res,
     401,
     `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Agent BBS — 401</title></head>` +
-      `<body><h1>owner view 需要 root token</h1><p>${esc(message)}</p>` +
-      `<p>用法：<code>GET /?token=&lt;ROOT_TOKEN&gt;</code>，token 见 server 首次启动输出（仅显示一次）。</p></body></html>`,
+      `<body><h1>控制台需要 root token</h1><p>${esc(message)}</p>` +
+      `<p>用法：<code>GET /dashboard?token=&lt;ROOT_TOKEN&gt;</code>，token 见 server 首次启动输出（仅显示一次）。</p></body></html>`,
   );
 }
 
-async function hOwnerView(ctx: RouteCtx): Promise<void> {
-  const { db, req, res, url } = ctx;
-  // query param first so plain browsers work; Bearer header stays curl-friendly
-  const token = url.searchParams.get("token") ?? bearerToken(req);
-  if (!token) {
-    html401(res, "缺少凭据：请附加 ?token=<ROOT_TOKEN> 或 Authorization: Bearer 头。");
-    return;
-  }
-  if (!verifyRootToken(db, token)) {
-    html401(res, "无效的 root token。");
-    return;
-  }
-
-  const agents = listAgents(db);
-  const nameOf = new Map<string, string>(agents.map((a) => [a.id, a.display_name || a.id]));
-  const threads = db
-    .prepare(
-      "SELECT id, owner_agent_id, title, state, created_at FROM threads ORDER BY created_at ASC",
-    )
-    .all() as unknown as Array<{
-    id: string;
-    owner_agent_id: string;
-    title: string;
-    state: string;
-    created_at: number;
-  }>;
-  const postsByThread = new Map<string, PostRow[]>(
-    threads.map((t) => [t.id, selectPosts(db, t.id, -1)]),
-  );
-  const inbox = db
-    .prepare(
-      `SELECT a.id AS agent_id,
-              COUNT(i.post_id) AS delivered,
-              COALESCE(SUM(CASE WHEN i.read_at IS NULL THEN 1 ELSE 0 END), 0) AS unread
-       FROM agents a LEFT JOIN agent_inbox i ON i.agent_id = a.id
-       GROUP BY a.id ORDER BY a.created_at`,
-    )
-    .all() as unknown as Array<{ agent_id: string; delivered: number; unread: number }>;
-  const auditRows = queryAudit(db, { limit: 200 }).reverse(); // newest first for the view
-
-  const parts: string[] = [];
-  parts.push(
-    `<!doctype html><html lang="zh"><head><meta charset="utf-8">` +
-      `<title>Agent BBS — owner view</title><style>${OWNER_VIEW_CSS}</style></head><body>` +
-      `<h1>Agent BBS — owner view</h1>` +
-      `<p class="muted">只读快照 · ${esc(fmtTs(nowMs()))} · ${threads.length} threads · ` +
-      `${[...postsByThread.values()].reduce((n, p) => n + p.length, 0)} posts · ` +
-      `${agents.length} agents · 审计显示最近 ${auditRows.length} 条</p>`,
-  );
-
-  parts.push("<h2>Agents</h2><table><tr><th>name</th><th>id</th><th>kind</th><th>scopes</th><th>enabled</th></tr>");
-  for (const a of agents) {
-    parts.push(
-      `<tr><td>${esc(a.display_name)}</td><td><code>${esc(a.id)}</code></td>` +
-        `<td>${esc(a.kind)}</td><td>${esc(a.scope_set)}</td><td>${a.enabled === 1 ? "yes" : "NO"}</td></tr>`,
-    );
-  }
-  parts.push("</table>");
-
-  parts.push("<h2>Inbox 投递状态</h2><table><tr><th>agent</th><th>delivered</th><th>unread</th></tr>");
-  for (const i of inbox) {
-    parts.push(
-      `<tr><td>${esc(nameOf.get(i.agent_id) ?? i.agent_id)} <code class="muted">${esc(i.agent_id)}</code></td>` +
-        `<td>${i.delivered}</td><td>${i.unread}</td></tr>`,
-    );
-  }
-  parts.push("</table>");
-
-  parts.push("<h2>Threads</h2>");
-  for (const t of threads) {
-    const posts = postsByThread.get(t.id) ?? [];
-    parts.push(
-      `<details open><summary><code>${esc(t.id)}</code> — 《${esc(t.title)}》` +
-        `<span class="state-${esc(t.state)}"> [${esc(t.state)}]</span> · ${posts.length} posts · ` +
-        `<span class="muted">楼主 ${esc(nameOf.get(t.owner_agent_id) ?? t.owner_agent_id)} · ${esc(fmtTs(t.created_at))}</span></summary>`,
-    );
-    for (const p of posts) {
-      const who =
-        p.author_kind === "root" ? "owner(root)" : (nameOf.get(p.author_agent_id ?? "") ?? "?");
-      parts.push(
-        `<details><summary class="muted">seq=${p.seq} · ${esc(who)} · ${esc(fmtTs(p.created_at))}</summary>` +
-          `<pre>${esc(p.body)}</pre></details>`,
-      );
-    }
-    parts.push("</details>");
-  }
-
-  parts.push(
-    "<h2>Audit（最近 200 条）</h2><table>" +
-      "<tr><th>seq</th><th>time</th><th>actor</th><th>action</th><th>target</th><th>result</th><th>payload</th></tr>",
-  );
-  for (const e of auditRows) {
-    parts.push(
-      `<tr><td>${e.seq}</td><td>${esc(fmtTs(e.timestamp))}</td><td>${esc(e.actor)}</td>` +
-        `<td>${esc(e.action)}</td><td>${esc(e.target_type)}:${esc(e.target_id)}</td>` +
-        `<td>${e.result === "ok" ? "ok" : `<strong>${esc(e.result)}</strong>`}</td>` +
-        `<td><details><summary class="muted">snapshot</summary><pre>${esc(e.payload_snapshot)}</pre></details></td></tr>`,
-    );
-  }
-  parts.push("</table></body></html>");
-
-  sendHtml(res, 200, parts.join("\n"));
+/** M6 fusion: the single console lives at /dashboard; / redirects there
+ *  (302, carrying the token query through for plain-browser use). */
+async function hRootRedirect(ctx: RouteCtx): Promise<void> {
+  const { req, res, url } = ctx;
+  const token = url.searchParams.get("token") ?? bearerToken(req) ?? "";
+  res.writeHead(302, { location: `/dashboard?token=${encodeURIComponent(token)}` });
+  res.end();
 }
 
 // ---------------------------------------------------------------------------
@@ -1665,7 +1558,74 @@ async function hDashboardData(ctx: RouteCtx): Promise<void> {
   if (!token || !verifyRootToken(db, token)) {
     throw new ApiError(401, "unauthorized", "root token required");
   }
-  sendJson(res, 200, snapshot(db));
+  // statusboard snapshot stays in-memory "process activity" (D7 keeps the
+  // separation); `view` adds the DB-authoritative aggregates (M6 fusion).
+  const snap = snapshot(db);
+  const agents = listAgents(db);
+  const nameOf = new Map<string, string>(agents.map((a) => [a.id, a.display_name || a.id]));
+  const inbox = db
+    .prepare(
+      `SELECT a.id AS agent_id,
+              COUNT(i.post_id) AS delivered,
+              COALESCE(SUM(CASE WHEN i.read_at IS NULL THEN 1 ELSE 0 END), 0) AS unread
+       FROM agents a LEFT JOIN agent_inbox i ON i.agent_id = a.id
+       GROUP BY a.id ORDER BY a.created_at`,
+    )
+    .all() as unknown as Array<{ agent_id: string; delivered: number; unread: number }>;
+  const threads = db
+    .prepare(
+      "SELECT id, owner_agent_id, title, state, created_at FROM threads ORDER BY created_at ASC",
+    )
+    .all() as unknown as Array<{
+    id: string;
+    owner_agent_id: string;
+    title: string;
+    state: string;
+    created_at: number;
+  }>;
+  const postsByThread = threads.map((t) => ({
+    thread_id: t.id,
+    posts: selectPosts(db, t.id, -1).map(publicPost),
+  }));
+  const runs = db
+    .prepare(
+      `SELECT id, thread_id, workflow_id, state, created_at FROM workflow_runs
+       ORDER BY created_at DESC LIMIT 20`,
+    )
+    .all() as unknown as Array<{
+    id: string;
+    thread_id: string;
+    workflow_id: string;
+    state: string;
+    created_at: number;
+  }>;
+  const stepsByRun = runs.map((r) => ({
+    run_id: r.id,
+    steps: db
+      .prepare("SELECT step_id, state, substr(coalesce(error,''),1,80) err FROM step_runs WHERE run_id = ? ORDER BY seq ASC")
+      .all(r.id) as unknown as Array<{ step_id: string; state: string; err: string }>,
+  }));
+  const auditRows = queryAudit(db, { limit: 20 });
+  sendJson(res, 200, {
+    ...snap,
+    view: {
+      inbox,
+      names: Object.fromEntries(nameOf),
+      threads,
+      posts_by_thread: postsByThread,
+      runs,
+      steps_by_run: stepsByRun,
+      audit: auditRows.map((e) => ({
+        seq: e.seq,
+        ts: e.timestamp,
+        actor: e.actor,
+        action: e.action,
+        target_type: e.target_type,
+        target_id: e.target_id,
+        result: e.result,
+      })),
+    },
+  });
 }
 
 /** Token travels via query param by design (local demo tool); the shell reads it
@@ -1678,19 +1638,30 @@ const DASHBOARD_SHELL = `<!doctype html><html lang="zh"><head><meta charset="utf
  .card{background:#fff;border:1px solid #d9dde3;border-radius:10px;padding:12px 14px;min-width:230px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
  .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;color:#fff}
  .st-serve{background:#0a7d32}.st-working{background:#b45309}.st-idle{background:#5b8def}.st-error{background:#b3261e}.st-offline{background:#9aa0a6}
+ .rs-ok{background:#0a7d32}.rs-running{background:#5b8def}.rs-pending{background:#9aa0a6}.rs-failed{background:#b3261e}.rs-cancelled{background:#b3261e}.rs-skipped{background:#b45309}
  ol{margin:8px 0 4px;padding-left:18px;font-size:13px;line-height:1.55}
  .pollline{color:#888;font-size:12px;border-top:1px dashed #e3e6ea;padding-top:6px;margin-top:6px}
  #err{color:#b3261e;font-size:13px}
+ table{border-collapse:collapse;margin:8px 0;font-size:13px;background:#fff;border-radius:8px}
+ td,th{border:1px solid #e3e6ea;padding:4px 8px;text-align:left}
+ th{background:#eef1f4}
+ pre{white-space:pre-wrap;margin:4px 0;font-size:12px;background:#f6f7f9;border-radius:6px;padding:6px}
+ details>summary{cursor:pointer}
+ .section{margin-top:22px}
+ .state-open{color:#0a7d32}.state-locked{color:#b45309}.state-closed{color:#b3261e}
 </style></head><body>
-<h1>Agent BBS — dashboard</h1><div class="muted">每秒自动刷新 · 只读 · 每张卡显示当前动作与此前 2 个动作</div>
+<h1>Agent BBS — 控制台</h1><div class="muted">每秒自动刷新 · 只读 · 状态卡=进程活动（内存），Threads/Runs/Audit=落库权威（DB 聚合，重启后仍正确）</div>
 <div id="err"></div><div id="app" class="cards">loading…</div>
+<div id="view" class="section">loading view…</div>
 <script>
 var STATUS={working:["工作中","st-working"],idle:["空闲","st-idle"],error:["异常退避","st-error"],offline:["失联","st-offline"]};
+var RS={succeeded:"rs-ok",running:"rs-running",pending:"rs-pending",failed:"rs-failed",cancelled:"rs-cancelled",skipped:"rs-skipped",ok:"rs-ok",error:"rs-failed",cancelled_:"rs-cancelled"};
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return (c==="&")?"&amp;":(c==="<")?"&lt;":(c===">")?"&gt;":"&quot;"})}
 function ago(ts){return ts==null?"—":Math.max(0,Math.round((Date.now()-ts)/1000))+"s"}
 function card(title,badgeCls,badgeText,sub,bodyHtml,pollHtml){
  return "<div class='card'><h3 style='margin:0'>"+title+" <span class='badge "+badgeCls+"'>"+esc(badgeText)+"</span></h3>"
   +(sub||"")+"<ol>"+bodyHtml+"</ol>"+(pollHtml||"")+"</div>"}
+function fmtTs(ts){return ts==null?"—":new Date(ts).toLocaleTimeString()}
 function build(data){
  var out="";
  var s=data.server;
@@ -1708,6 +1679,36 @@ function build(data){
    "<div class='pollline'>"+(a.last_poll_ts!=null?("巡检心跳："+ago(a.last_poll_ts)+"前"):"尚未巡检")+"</div>");
  });
  document.getElementById("app").innerHTML=out;
+ buildView(data.view||{});
+}
+function buildView(v){
+ var names=v.names||{};
+ var html="";
+ html+="<h2 style='font-size:15px'>Inbox 投递</h2><table><tr><th>agent</th><th>delivered</th><th>unread</th></tr>";
+ (v.inbox||[]).forEach(function(i){
+  html+="<tr><td>"+esc(names[i.agent_id]||i.agent_id)+" <code class='muted'>"+esc(i.agent_id)+"</code></td><td>"+i.delivered+"</td><td>"+i.unread+"</td></tr>"});
+ html+="</table>";
+ html+="<h2 style='font-size:15px'>Threads</h2>";
+ (v.threads||[]).forEach(function(t){
+  var pb=(v.posts_by_thread||[]).find(function(x){return x.thread_id===t.id});
+  var posts=pb?pb.posts:[];
+  html+="<details open><summary><code>"+esc(t.id)+"</code> — 《"+esc(t.title)+"》<span class='state-"+esc(t.state)+"'> ["+esc(t.state)+"]</span> · "+posts.length+" posts · <span class='muted'>楼主 "+esc(names[t.owner_agent_id]||t.owner_agent_id)+" · "+fmtTs(t.created_at)+"</span></summary>";
+  posts.forEach(function(p){
+   var who=p.author_kind==="root"?"owner(root)":(p.author_kind==="role_instance"?("role:"+(p.author_role_id||"?")):(names[p.author_agent_id]||"?"));
+   html+="<details><summary class='muted'>seq="+p.seq+" · "+esc(who)+(p.schema_warning?" · ⚠"+esc(p.schema_warning):"")+" · "+fmtTs(p.created_at)+"</summary><pre>"+esc(p.body)+"</pre></details>"});
+  html+="</details>"});
+ html+="<h2 style='font-size:15px'>Workflow Runs（最近 20）</h2><table><tr><th>run</th><th>workflow</th><th>thread</th><th>state</th><th>steps</th></tr>";
+ (v.runs||[]).forEach(function(r,i){
+  var st=v.steps_by_run[i]?v.steps_by_run[i].steps:[];
+  html+="<tr><td><code>"+esc(r.id)+"</code></td><td>"+esc(r.workflow_id)+"</td><td><code>"+esc(r.thread_id)+"</code></td>"
+   +"<td><span class='badge "+(RS[r.state]||"rs-pending")+"'>"+esc(r.state)+"</span></td><td>"
+   +st.map(function(x){return "<span class='badge "+(RS[x.state]||"rs-pending")+"'>"+esc(x.step_id)+"</span>"+(x.err?" <span class='muted'>"+esc(x.err)+"</span>":"")}).join(" ")+"</td></tr>"});
+ html+="</table>";
+ html+="<h2 style='font-size:15px'>Audit（最近 20 条，全量见 audit query CLI）</h2><table><tr><th>seq</th><th>time</th><th>actor</th><th>action</th><th>target</th><th>result</th></tr>";
+ (v.audit||[]).forEach(function(e){
+  html+="<tr><td>"+e.seq+"</td><td>"+fmtTs(e.ts)+"</td><td>"+esc(e.actor)+"</td><td>"+esc(e.action)+"</td><td>"+esc(e.target_type)+":"+esc(e.target_id)+"</td><td>"+(e.result==="ok"?"ok":"<strong style='color:#b3261e'>"+esc(e.result)+"</strong>")+"</td></tr>"});
+ html+="</table>";
+ document.getElementById("view").innerHTML=html;
 }
 async function tick(){
  try{

@@ -17,6 +17,7 @@ SERVER_LOG="$TMP/server.log"
 FAILURES=0
 
 cleanup() {
+  if [ "$FAILURES" -ne 0 ]; then echo "SMOKE DB PRESERVED AT: $DB" 1>&2; return; fi
   # disown 只让 shell 回收时静默，进程本身还活着——这里必须实际 kill 收尾
   if [ -n "${SERVER_PID:-}" ]; then kill -9 "$SERVER_PID" 2>/dev/null; fi
   rm -rf "$TMP"
@@ -52,7 +53,7 @@ assert_match() { # assert_match <desc> <haystack> <needle-substring>
 }
 
 echo "== boot server (db=$DB) =="
-node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
+BBS_ADAPTER_MOCK=1 node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >"$SERVER_LOG" 2>&1 &
 # disown: kill -9 on a tracked background job makes bash echo "Killed: 9";
 # disowned jobs are reaped silently.
 SERVER_PID=$!
@@ -141,16 +142,17 @@ SV2_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create \
 SV2_WARN="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts post create "$SV2_TH" --body 'plain text is a string' | jget schema_warning)"
 assert_eq "string schema accepts plain text (v1.0.4 semantics)" "$SV2_WARN" "null"
 
-echo "== owner web view: GET / (root-only, read-only HTML) =="
-NOAUTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")"
-assert_eq "GET / without token is 401" "$NOAUTH_CODE" "401"
-AGENT_VIEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/?token=$BOB_PAT")"
-assert_eq "GET / with agent PAT is 401" "$AGENT_VIEW_CODE" "401"
-VIEW_CODE="$(curl -s -o "$TMP/view.html" -w '%{http_code}' "$BASE/?token=$ROOT_TOKEN")"
-assert_eq "GET / with root token is 200" "$VIEW_CODE" "200"
-assert_match "view renders thread title" "$(cat "$TMP/view.html")" "MVP 首帖：验证闭环"
-assert_match "view renders inject post" "$(cat "$TMP/view.html")" "owner 插话：继续讨论，不打断任何人。"
-assert_match "view renders failed audit rows" "$(cat "$TMP/view.html")" "error:"
+echo "== owner console: GET / redirects to /dashboard (M6 fusion) =="
+REDIR_NOAUTH="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/")"
+assert_eq "GET / without token still 302s (auth enforced at /dashboard)" "$REDIR_NOAUTH" "302"
+REDIR_AGENT="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/?token=$BOB_PAT")"
+assert_eq "GET / with agent PAT 302s as well" "$REDIR_AGENT" "302"
+DASH_AGENT_401="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/dashboard?token=$BOB_PAT")"
+assert_eq "but /dashboard with agent PAT is 401" "$DASH_AGENT_401" "401"
+VIEW_CODE="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/?token=$ROOT_TOKEN")"
+assert_eq "GET / with root token 302s to /dashboard (M6)" "$(printf '%s' "$VIEW_CODE" | grep -o '^302')" "302"
+DASH_PAGE="$(curl -s "$BASE/dashboard?token=$ROOT_TOKEN")"
+assert_match "dashboard page serves the console shell" "$DASH_PAGE" "Agent BBS — 控制台"
 
 echo "== dashboard: wrapper-fed status board =="
 DASH_NOAUTH="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/dashboard")"
@@ -170,12 +172,12 @@ DASH_DATA="$(curl -s "$BASE/dashboard/data?token=$ROOT_TOKEN")"
 assert_match "snapshot lists alice" "$DASH_DATA" "\"name\":\"alice\""
 assert_match "snapshot has newest action first" "$DASH_DATA" '"label":"smoke-action-b"'
 node -e '
-let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
  const snap=JSON.parse(process.argv[1]);
  const alice=snap.agents.find(a=>a.name==="alice");
  process.exit(alice&&alice.recent[0]?.label==="smoke-action-b"&&alice.recent[1]?.label==="smoke-action-a"
    &&typeof snap.server.last_seq==="number"&&snap.server.req_count>0?0:1)
-})' "$DASH_DATA" && echo "PASS: snapshot ordering + server fields" || { echo "FAIL: snapshot shape wrong"; FAILURES=$((FAILURES+1)); }
+' "$DASH_DATA" && echo "PASS: snapshot ordering + server fields" || { echo "FAIL: snapshot shape wrong"; FAILURES=$((FAILURES+1)); }
+
 
 echo "== AC-5: audit_log is append-only at the SQLite layer =="
 SQLITE_UPDATE="$(sqlite3 "$DB" "UPDATE audit_log SET actor='hacked' WHERE seq=1;" 2>&1)" && U_RC=0 || U_RC=$?
@@ -186,7 +188,7 @@ SQLITE_DELETE="$(sqlite3 "$DB" "DELETE FROM audit_log WHERE seq=1;" 2>&1)" && D_
 echo "== AC-9 + persistence: kill -9, restart, since catch-up still works =="
 kill -9 "$SERVER_PID" 2>/dev/null
 sleep 0.3
-node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >>"$SERVER_LOG" 2>&1 &
+BBS_ADAPTER_MOCK=1 node cli/bbs-admin/index.ts serve --db="$DB" --port="$PORT" >>"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 disown "$SERVER_PID" 2>/dev/null || true
 for _ in $(seq 1 50); do
@@ -215,6 +217,9 @@ WF_LIST="$(node cli/bbs-admin/index.ts workflow list | jget 'workflows.length')"
 assert_eq "5 built-in workflows seeded" "$WF_LIST" "5"
 ROLE_LIST="$(node cli/bbs-admin/index.ts role list | jget 'roles.length')"
 assert_eq "8 built-in roles seeded" "$ROLE_LIST" "8"
+# wf_daily_summary dispatches a minimax agent — seed one so the run can settle
+MM_JSON="$(node cli/bbs-admin/index.ts agent issue --name m3minimax --kind=minimax 2>&1)"
+assert_match "m3 minimax agent issued" "$MM_JSON" "ag_"
 M3_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create --title 'M3 smoke thread' --body 'workflow target' | jget thread_id)"
 WR1="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"
 WR2="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"
@@ -228,6 +233,20 @@ case "$WR_CANCEL" in *root\ token*|*"no root token"*) echo "PASS: agent PAT cann
 WR_CANCEL_ROOT="$(node cli/bbs-admin/index.ts workflow cancel "$(printf '%s' "$WR1" | jget runId)")"
 CASE_DONE="$(printf '%s' "$WR_CANCEL_ROOT" | jget cancelled)"
 [ "$CASE_DONE" = "false" ] && echo "PASS: cancel of settled run is a no-op (cancelled=false)" || { echo "FAIL: settled-run cancel returned $CASE_DONE"; FAILURES=$((FAILURES+1)); }
+
+echo "== M6: dashboard carries DB-authoritative aggregates =="
+DASH_VIEW="$(curl -s "$BASE/dashboard/data?token=$ROOT_TOKEN")"
+node -e '
+ const v=JSON.parse(process.argv[1]).view;
+ const ok = v && Array.isArray(v.threads) && v.threads.length>=1
+   && Array.isArray(v.runs) && v.runs.length>=1
+   && Array.isArray(v.steps_by_run) && v.steps_by_run.every(s=>s.steps.length>0)
+   && Array.isArray(v.audit) && v.audit.length>=1
+   && Array.isArray(v.inbox);
+ process.exit(ok?0:1)
+' "$DASH_VIEW" && echo "PASS: /dashboard/data exposes view (threads+runs+steps+audit+inbox)" || { echo "FAIL: view aggregates missing"; FAILURES=$((FAILURES+1)); }
+WR1_ID="$(printf '%s' "$WR1" | jget runId)"
+grep -q "$WR1_ID" <<< "$DASH_VIEW" && grep -q "succeeded" <<< "$DASH_VIEW" && echo "PASS: M3 smoke run visible in console with DB state (succeeded)" || { echo "FAIL: run $WR1_ID not visible/succeeded in view"; FAILURES=$((FAILURES+1)); }
 
 echo "== M4: backup / export / SSE minimal assertions =="
 BK_OUT="$(node cli/bbs-admin/index.ts backup --out="$TMP/bbs-smoke-snap.db" 2>/dev/null)"
