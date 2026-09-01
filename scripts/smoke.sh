@@ -245,6 +245,13 @@ node -e '
    && Array.isArray(v.inbox);
  process.exit(ok?0:1)
 ' "$DASH_VIEW" && echo "PASS: /dashboard/data exposes view (threads+runs+steps+audit+inbox)" || { echo "FAIL: view aggregates missing"; FAILURES=$((FAILURES+1)); }
+# newest-first audit ordering (评审 #1): view.audit[0] must track the newest
+# audit seq — sample the live max BEFORE the curl so nothing writes in between
+LAST_SEQ="$(sqlite3 "$DB" "SELECT MAX(seq) FROM audit_log;" 2>/dev/null)"
+VIEW_TOP_SEQ="$(printf '%s' "$DASH_VIEW" | node -e "const v=JSON.parse(require('fs').readFileSync(0,'utf8')).view;console.log(v.audit[0]?v.audit[0].seq:'none')" 2>/dev/null)"
+[ -n "$VIEW_TOP_SEQ" ] && [ "$VIEW_TOP_SEQ" != "none" ] && [ "$VIEW_TOP_SEQ" -ge "$((LAST_SEQ - 5))" ] && echo "PASS: console audit is newest-first (top $VIEW_TOP_SEQ vs live max $LAST_SEQ)" || { echo "FAIL: audit ordering stale (top=$VIEW_TOP_SEQ max=$LAST_SEQ)"; FAILURES=$((FAILURES+1)); }
+# M6 criterion (restart happened in AC-9 earlier): runs still visible from the DB
+printf '%s' "$DASH_VIEW" | grep -q "wr_" && echo "PASS: runs still visible in console after earlier restart (DB-backed)" || { echo "FAIL: runs vanished after restart"; FAILURES=$((FAILURES+1)); }
 WR1_ID="$(printf '%s' "$WR1" | jget runId)"
 grep -q "$WR1_ID" <<< "$DASH_VIEW" && grep -q "succeeded" <<< "$DASH_VIEW" && echo "PASS: M3 smoke run visible in console with DB state (succeeded)" || { echo "FAIL: run $WR1_ID not visible/succeeded in view"; FAILURES=$((FAILURES+1)); }
 

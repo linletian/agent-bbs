@@ -1583,10 +1583,6 @@ async function hDashboardData(ctx: RouteCtx): Promise<void> {
     state: string;
     created_at: number;
   }>;
-  const postsByThread = threads.map((t) => ({
-    thread_id: t.id,
-    posts: selectPosts(db, t.id, -1).map(publicPost),
-  }));
   const runs = db
     .prepare(
       `SELECT id, thread_id, workflow_id, state, created_at FROM workflow_runs
@@ -1599,13 +1595,30 @@ async function hDashboardData(ctx: RouteCtx): Promise<void> {
     state: string;
     created_at: number;
   }>;
-  const stepsByRun = runs.map((r) => ({
-    run_id: r.id,
-    steps: db
-      .prepare("SELECT step_id, state, substr(coalesce(error,''),1,80) err FROM step_runs WHERE run_id = ? ORDER BY seq ASC")
-      .all(r.id) as unknown as Array<{ step_id: string; state: string; err: string }>,
+  // one IN query instead of N+1 per tick (评审 #2)
+  const stepsByRun: Array<{ run_id: string; steps: Array<{ run_id: string; step_id: string; state: string; err: string }> }> = [];
+  if (runs.length > 0) {
+    const placeholders = runs.map(() => "?").join(",");
+    const allSteps = db
+      .prepare(
+        `SELECT run_id, step_id, state, substr(coalesce(error,''),1,80) err FROM step_runs
+         WHERE run_id IN (${placeholders}) ORDER BY seq ASC`,
+      )
+      .all(...runs.map((r) => r.id)) as unknown as Array<{ run_id: string; step_id: string; state: string; err: string }>;
+    for (const r of runs) {
+      stepsByRun.push({ run_id: r.id, steps: allSteps.filter((s) => s.run_id === r.id) });
+    }
+  }
+  // newest-first for the console ("最近 20 条") — DESC window keeps the
+  // latest rows, not the oldest twenty reversed (评审 #1 proper fix)
+  const auditRows = queryAudit(db, { limit: 20, order: "desc" });
+  // cap per-thread posts: view shows latest M per thread (评审 #3 — plan §D7
+  // has no pagination requirement; this keeps a single root poll bounded)
+  const POSTS_PER_THREAD = 50;
+  const postsByThread = threads.map((t) => ({
+    thread_id: t.id,
+    posts: selectPosts(db, t.id, -1).slice(-POSTS_PER_THREAD).map(publicPost),
   }));
-  const auditRows = queryAudit(db, { limit: 20 });
   sendJson(res, 200, {
     ...snap,
     view: {
@@ -1623,6 +1636,8 @@ async function hDashboardData(ctx: RouteCtx): Promise<void> {
         target_type: e.target_type,
         target_id: e.target_id,
         result: e.result,
+        // payload visible in-console again (评审 #4 — 观测载体不降级), truncated
+        payload: e.payload_snapshot.slice(0, 200),
       })),
     },
   });
@@ -1648,15 +1663,14 @@ const DASHBOARD_SHELL = `<!doctype html><html lang="zh"><head><meta charset="utf
  pre{white-space:pre-wrap;margin:4px 0;font-size:12px;background:#f6f7f9;border-radius:6px;padding:6px}
  details>summary{cursor:pointer}
  .section{margin-top:22px}
- .state-open{color:#0a7d32}.state-locked{color:#b45309}.state-closed{color:#b3261e}
-</style></head><body>
+ .state-open{color:#0a7d32}.state-locked{color:#b45309}.state-closed{color:#b3261e}</style></head><body>
 <h1>Agent BBS — 控制台</h1><div class="muted">每秒自动刷新 · 只读 · 状态卡=进程活动（内存），Threads/Runs/Audit=落库权威（DB 聚合，重启后仍正确）</div>
 <div id="err"></div><div id="app" class="cards">loading…</div>
 <div id="view" class="section">loading view…</div>
 <script>
 var STATUS={working:["工作中","st-working"],idle:["空闲","st-idle"],error:["异常退避","st-error"],offline:["失联","st-offline"]};
-var RS={succeeded:"rs-ok",running:"rs-running",pending:"rs-pending",failed:"rs-failed",cancelled:"rs-cancelled",skipped:"rs-skipped",ok:"rs-ok",error:"rs-failed",cancelled_:"rs-cancelled"};
-function esc(s){return String(s).replace(/[&<>"]/g,function(c){return (c==="&")?"&amp;":(c==="<")?"&lt;":(c===">")?"&gt;":"&quot;"})}
+var RS={succeeded:"rs-ok",running:"rs-running",pending:"rs-pending",failed:"rs-failed",cancelled:"rs-cancelled",skipped:"rs-skipped",ok:"rs-ok",error:"rs-failed"};
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return (c==="&")?"&amp;":(c==="<")?"&lt;":(c===">")?"&gt;":(c==='"')?"&quot;":"&#39;"})}
 function ago(ts){return ts==null?"—":Math.max(0,Math.round((Date.now()-ts)/1000))+"s"}
 function card(title,badgeCls,badgeText,sub,bodyHtml,pollHtml){
  return "<div class='card'><h3 style='margin:0'>"+title+" <span class='badge "+badgeCls+"'>"+esc(badgeText)+"</span></h3>"
@@ -1704,16 +1718,18 @@ function buildView(v){
    +"<td><span class='badge "+(RS[r.state]||"rs-pending")+"'>"+esc(r.state)+"</span></td><td>"
    +st.map(function(x){return "<span class='badge "+(RS[x.state]||"rs-pending")+"'>"+esc(x.step_id)+"</span>"+(x.err?" <span class='muted'>"+esc(x.err)+"</span>":"")}).join(" ")+"</td></tr>"});
  html+="</table>";
- html+="<h2 style='font-size:15px'>Audit（最近 20 条，全量见 audit query CLI）</h2><table><tr><th>seq</th><th>time</th><th>actor</th><th>action</th><th>target</th><th>result</th></tr>";
+ html+="<h2 style='font-size:15px'>Audit（最近 20 条，全量见 audit query CLI）</h2><table><tr><th>seq</th><th>time</th><th>actor</th><th>action</th><th>target</th><th>result</th><th>payload</th></tr>";
  (v.audit||[]).forEach(function(e){
-  html+="<tr><td>"+e.seq+"</td><td>"+fmtTs(e.ts)+"</td><td>"+esc(e.actor)+"</td><td>"+esc(e.action)+"</td><td>"+esc(e.target_type)+":"+esc(e.target_id)+"</td><td>"+(e.result==="ok"?"ok":"<strong style='color:#b3261e'>"+esc(e.result)+"</strong>")+"</td></tr>"});
+  html+="<tr><td>"+e.seq+"</td><td>"+fmtTs(e.ts)+"</td><td>"+esc(e.actor)+"</td><td>"+esc(e.action)+"</td><td>"+esc(e.target_type)+":"+esc(e.target_id)+"</td><td>"+(e.result==="ok"?"ok":"<strong style='color:#b3261e'>"+esc(e.result)+"</strong>")+"</td><td><details><summary class='muted'>snapshot</summary><pre>"+esc(e.payload||"")+"</pre></details></td></tr>"});
  html+="</table>";
  document.getElementById("view").innerHTML=html;
 }
 async function tick(){
  try{
   var t=new URLSearchParams(location.search).get("token")||"";
-  var r=await fetch("./dashboard/data?token="+encodeURIComponent(t));
+  // Bearer header instead of query param: the 1s poll would otherwise write
+  // the token into the access log 60x/min (评审 #5)
+  var r=await fetch("./dashboard/data",{headers:{authorization:"Bearer "+t}});
   if(r.status===401){document.getElementById("err").textContent="401：请在地址栏附上 ?token=<ROOT_TOKEN>";return}
   document.getElementById("err").textContent="";
   build(await r.json());

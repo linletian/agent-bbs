@@ -49,6 +49,8 @@ export interface AuditQueryFilter {
   time_from?: number | undefined;
   time_to?: number | undefined;
   limit?: number | undefined;
+  /** "desc" returns the newest rows first; default "asc" (oldest-first, CLI). */
+  order?: "asc" | "desc" | undefined;
 }
 
 export interface AuditRow {
@@ -90,9 +92,10 @@ export function queryAudit(db: Database, filter: AuditQueryFilter): AuditRow[] {
     where.push("timestamp <= ?");
     params.push(filter.time_to);
   }
+  const order = filter.order === "desc" ? "DESC" : "ASC";
   const sql = `SELECT * FROM audit_log ${
     where.length ? "WHERE " + where.join(" AND ") : ""
-  } ORDER BY seq ASC LIMIT ?`;
+  } ORDER BY seq ${order} LIMIT ?`;
   params.push(filter.limit ?? 1000);
   return db.prepare(sql).all(...params) as unknown as AuditRow[];
 }
