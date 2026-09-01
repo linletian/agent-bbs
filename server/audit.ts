@@ -49,7 +49,13 @@ export interface AuditQueryFilter {
   time_from?: number | undefined;
   time_to?: number | undefined;
   limit?: number | undefined;
-  /** "desc" returns the newest rows first; default "asc" (oldest-first, CLI). */
+  /**
+   * "desc" returns the newest rows first; default "asc" (oldest-first, CLI).
+   * Constraint for console/dashboard aggregations: always pass order:"desc"
+   * when you want the LATEST rows — ASC + LIMIT yields the oldest ones, and
+   * reversing them afterwards does NOT fix the window (this exact mistake
+   * shipped once: M6 review #1).
+   */
   order?: "asc" | "desc" | undefined;
 }
 

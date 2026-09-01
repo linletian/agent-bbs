@@ -217,9 +217,11 @@ WF_LIST="$(node cli/bbs-admin/index.ts workflow list | jget 'workflows.length')"
 assert_eq "5 built-in workflows seeded" "$WF_LIST" "5"
 ROLE_LIST="$(node cli/bbs-admin/index.ts role list | jget 'roles.length')"
 assert_eq "8 built-in roles seeded" "$ROLE_LIST" "8"
-# wf_daily_summary dispatches a minimax agent — seed one so the run can settle
+# wf_daily_summary dispatches a minimax agent — needed HERE because the M6
+# console assertion below (v.runs state=succeeded) shares this run; M3's own
+# criteria (idempotency, cancel) pass regardless, but the run must settle ok
 MM_JSON="$(node cli/bbs-admin/index.ts agent issue --name m3minimax --kind=minimax 2>&1)"
-assert_match "m3 minimax agent issued" "$MM_JSON" "ag_"
+assert_match "m3 minimax agent issued (serves M3 run settle + M6 visibility)" "$MM_JSON" "ag_"
 M3_TH="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts thread create --title 'M3 smoke thread' --body 'workflow target' | jget thread_id)"
 WR1="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"
 WR2="$(BBS_AGENT_TOKEN="$ALICE_PAT" node cli/bbs/index.ts workflow run wf_daily_summary --thread="$M3_TH" --idempotency-key=smoke-dup)"

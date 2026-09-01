@@ -1612,13 +1612,17 @@ async function hDashboardData(ctx: RouteCtx): Promise<void> {
   // newest-first for the console ("最近 20 条") — DESC window keeps the
   // latest rows, not the oldest twenty reversed (评审 #1 proper fix)
   const auditRows = queryAudit(db, { limit: 20, order: "desc" });
-  // cap per-thread posts: view shows latest M per thread (评审 #3 — plan §D7
-  // has no pagination requirement; this keeps a single root poll bounded)
+  // cap per-thread posts: view shows latest M per thread, plus the true total
+  // so the console never misstates a thread's size (评审 #3)
   const POSTS_PER_THREAD = 50;
-  const postsByThread = threads.map((t) => ({
-    thread_id: t.id,
-    posts: selectPosts(db, t.id, -1).slice(-POSTS_PER_THREAD).map(publicPost),
-  }));
+  const postsByThread = threads.map((t) => {
+    const all = selectPosts(db, t.id, -1);
+    return {
+      thread_id: t.id,
+      total_posts: all.length,
+      posts: all.slice(-POSTS_PER_THREAD).map(publicPost),
+    };
+  });
   sendJson(res, 200, {
     ...snap,
     view: {
@@ -1706,7 +1710,9 @@ function buildView(v){
  (v.threads||[]).forEach(function(t){
   var pb=(v.posts_by_thread||[]).find(function(x){return x.thread_id===t.id});
   var posts=pb?pb.posts:[];
-  html+="<details open><summary><code>"+esc(t.id)+"</code> — 《"+esc(t.title)+"》<span class='state-"+esc(t.state)+"'> ["+esc(t.state)+"]</span> · "+posts.length+" posts · <span class='muted'>楼主 "+esc(names[t.owner_agent_id]||t.owner_agent_id)+" · "+fmtTs(t.created_at)+"</span></summary>";
+  var total=pb?pb.total_posts:posts.length;
+  var countLabel=total>posts.length?("showing latest "+posts.length+" of "+total+" posts"):(posts.length+" posts");
+  html+="<details open><summary><code>"+esc(t.id)+"</code> — 《"+esc(t.title)+"》<span class='state-"+esc(t.state)+"'> ["+esc(t.state)+"]</span> · "+countLabel+" · <span class='muted'>楼主 "+esc(names[t.owner_agent_id]||t.owner_agent_id)+" · "+fmtTs(t.created_at)+"</span></summary>";
   posts.forEach(function(p){
    var who=p.author_kind==="root"?"owner(root)":(p.author_kind==="role_instance"?("role:"+(p.author_role_id||"?")):(names[p.author_agent_id]||"?"));
    html+="<details><summary class='muted'>seq="+p.seq+" · "+esc(who)+(p.schema_warning?" · ⚠"+esc(p.schema_warning):"")+" · "+fmtTs(p.created_at)+"</summary><pre>"+esc(p.body)+"</pre></details>"});
