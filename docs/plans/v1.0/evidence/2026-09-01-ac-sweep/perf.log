@@ -1,0 +1,8 @@
+round 0: read p99=43.0ms write p99=22.0ms
+round 1: read p99=26.5ms write p99=11.2ms
+round 2: read p99=8.3ms write p99=17.4ms
+read  best-round p50=0.8ms p99=8.3ms
+write best-round p50=1.1ms p99=11.2ms
+READ  P99 8.3ms PASS (<50 budget)
+WRITE P99 11.2ms PASS (<200 budget)
+perf rc=0

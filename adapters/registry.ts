@@ -62,22 +62,23 @@ export function registeredKinds(): string[] {
   return [...registry.keys()];
 }
 
-const MOCK_DELAY_MS = Number(process.env.BBS_MOCK_DELAY_MS ?? 50);
-
 /**
  * Deterministic mock adapter: stands in for every kind in engine tests.
  * Delay is abortable via cancel() so the engine's cancel path stays testable.
+ * The delay is read per-invoke so scripts can throttle the mock mid-run
+ * without restarting the server.
  */
 export const mockAdapter: Adapter = {
   kind: "*",
   hookCategory: "A",
   invokeTimeoutMs: 60_000,
   async invoke(agent, prompt, ctx) {
+    const delayMs = Number(process.env.BBS_MOCK_DELAY_MS ?? 50);
     const ac = new AbortController();
     inFlight.set(agent.id, ac);
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, MOCK_DELAY_MS);
+        const timer = setTimeout(resolve, delayMs);
         ac.signal.addEventListener(
           "abort",
           () => {
