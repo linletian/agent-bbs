@@ -137,11 +137,11 @@ v2.0(未讨论)
 | 字段 | 值 |
 |---|---|
 | 创建日期 | 2026-08-20 |
-| 触发讨论 | `discussions/2026-08-20-architecture-review.md` 之后 |
+| 触发讨论 | `docs/discussions/2026-08-20-architecture-review.md` 之后 |
 | 当前状态 | **探索备忘,未承诺** |
 | 影响范围 | 无 — 不进入 v1.0 任何章节 |
 | 重启条件 | 见 §7 |
-| 关联文件 | `discussions/2026-08-20-architecture-review.md`(决定 6 投递语义) |
+| 关联文件 | `docs/discussions/2026-08-20-architecture-review.md`(决定 6 投递语义) |
 
 ---
 

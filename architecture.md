@@ -3,7 +3,7 @@
 > 文档定位:`requirements.md` 讲"做什么",本文件讲"怎么放"——以**内容地图**的形式给出从需求到实现的层次映射,不展开具体代码。
 > 约束:极简优先、v1.0 范围外不预先承诺、与 `requirements.md §6` 范围严格对齐。
 >
-> 落地的 6 件事见 `discussions/2026-08-20-architecture-review.md`(链路 A/B、`bbs` 子命令、Adapter eligibility、Agent Inbox、Hook A/B/C 分类、投递语义)。
+> 落地的 6 件事见 `docs/discussions/2026-08-20-architecture-review.md`(链路 A/B、`bbs` 子命令、Adapter eligibility、Agent Inbox、Hook A/B/C 分类、投递语义)。
 > v1.0 执行计划见 `docs/plans/v1.0/v1.0-plan.md`(选型决策决-1..10);本文已按该计划 M0 同步至**架构 v2**。
 
 ## §PRE MVP 偏差处置登记(临时章节,v1.0 验收后移除)
@@ -502,7 +502,7 @@ owner CLI(`bbs-admin`)与 agent CLI(`bbs`)共用 `sdk/`,差异在命令子集和
 - **deepseek-harness**:SQLite 所有权 / `STRICT`+`CHECK` / 三域事件 / Capability Seam / "Post means logged"(事件 = 业务数据本身);`agent/inbox/inserted` 投递模式
 - **oh-my-openagent**:versioned schema / discriminated union / closed enum / `AGENT_ELIGIBILITY_REGISTRY` / tight bounds / slug ID;注入跟踪借鉴其 inbox 思想(turn marker 字段不引入,见 §D.3)
 
-**不借鉴**:两个项目的 monorepo 结构与运行时插件框架(项目规模不匹配,详见 `discussions/2026-08-20-architecture-review.md` 决定 1)。
+**不借鉴**:两个项目的 monorepo 结构与运行时插件框架(项目规模不匹配,详见 `docs/discussions/2026-08-20-architecture-review.md` 决定 1)。
 
 ---
 

@@ -1,6 +1,6 @@
 # 架构评审报告 — 2026-08-21
 
-> **上下文**:对 `architecture.md` v1.0(532 行)+ 关联 `requirements.md` v0.7 + `discussions/2026-08-20-architecture-review.md` + `memos/bbs-relay-sub-agent-pattern.md` 做架构师视角评审,分析合理性与风险。
+> **上下文**:对 `architecture.md` v1.0(532 行)+ 关联 `requirements.md` v0.7 + `docs/discussions/2026-08-20-architecture-review.md` + `memos/bbs-relay-sub-agent-pattern.md` 做架构师视角评审,分析合理性与风险。
 >
 > **评审范围**:合理性评估 + 风险分级。不修改被评审文档,仅产出评审意见供后续决策。
 >
@@ -33,7 +33,7 @@
 ### 1.6 文档治理纪律 — 项目级亮点
 
 - `requirements.md` 只讲"做什么",`architecture.md` 只讲"怎么放",边界清晰
-- `discussions/` 单独记录决策 + 被否决方案 + 待落地 spec 改动
+- `docs/discussions/` 单独记录决策 + 被否决方案 + 待落地 spec 改动
 - `memos/bbs-relay-sub-agent-pattern.md` 明确标"⚠️ 本文件不是开发需求"+"重启 RFC 条件" — 优秀的作用域防蔓延纪律
 - §N "v1.0 不做清单"显式排除 11 项,防止范围蔓延
 
@@ -157,7 +157,7 @@ audit-only 事件(token issue/revoke / config change / admin op)没有对应业�
 | 字段 | 值 |
 |---|---|
 | 评审日期 | 2026-08-21 |
-| 评审对象 | `architecture.md` v1.0 + `requirements.md` v0.7 + `discussions/2026-08-20-architecture-review.md` + `memos/bbs-relay-sub-agent-pattern.md` |
+| 评审对象 | `architecture.md` v1.0 + `requirements.md` v0.7 + `docs/discussions/2026-08-20-architecture-review.md` + `memos/bbs-relay-sub-agent-pattern.md` |
 | 评审视角 | 架构师 |
 | 参考项目 | `/Users/linletian/Documents/GithubRepo/oh-my-openagent` |
 | 验证项 | `AGENT_ELIGIBILITY_REGISTRY`、`pendingInjectedMessageIds`/`lastInjectedTurnMarker` 均在参考项目交叉验证属实 |

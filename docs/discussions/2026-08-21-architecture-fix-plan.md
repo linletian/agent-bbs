@@ -1,6 +1,6 @@
 # 架构评审修复计划 — 2026-08-21
 
-> **来源**:`discussions/2026-08-21-architecture-evaluation.md` 的 13 条发现(R1-R13)。
+> **来源**:`docs/discussions/2026-08-21-architecture-evaluation.md` 的 13 条发现(R1-R13)。
 >
 > **目的**:把评审发现转为可执行修复项,按依赖关系排出顺序,每项给出变更范围、影响文档、验收标准。
 >
@@ -8,7 +8,7 @@
 >
 > **执行原则**:
 > - 文档级表述修正可直接改 `architecture.md` / `requirements.md`(无新决策)
-> - 涉及设计选择的(状态机、seq 机制、超时策略)需先在 `discussions/` 走决策流程,拍板后再改文档
+> - 涉及设计选择的(状态机、seq 机制、超时策略)需先在 `docs/discussions/` 走决策流程,拍板后再改文档
 > - 每个修复项落地后,关联评审条目标记为"已闭环"在 `architecture-evaluation.md` 末尾维护
 
 ---
@@ -43,7 +43,7 @@
 
 ### 修复项 G1.1:钉死 seq 分配方案
 
-- **决策流程**:在 `discussions/` 开新议题,选定方案 A/B/C,写明选型理由
+- **决策流程**:在 `docs/discussions/` 开新议题,选定方案 A/B/C,写明选型理由
 - **影响文档**:
   - `architecture.md §C` schema 文件物理形态加 `event_seq.sql`(若选 A)
   - `architecture.md §H.3` 改"rowid 或 event_seq 表"为确定方案,删歧义
@@ -73,7 +73,7 @@
 
 ### 修复项 G2.1:Adapter 契约加超时(R3 闭环)
 
-- **决策流程**:`discussions/` 议题选 A/B/C
+- **决策流程**:`docs/discussions/` 议题选 A/B/C
 - **影响文档**:
   - `architecture.md §F.1` Adapter Service Definition 加 `invokeTimeoutMs?: number` 字段
   - `architecture.md §F.4` 加"边界 4:invoke 超时默认 5min,owner 可调;超时后 step 标 error + 调 cancel"
@@ -102,7 +102,7 @@
 
 **推荐 X**:v1.0 规模小重建成本低是事实,§4.6 当前表述是过度承诺。
 
-- **决策流程**:`discussions/` 议题拍板 X/Y
+- **决策流程**:`docs/discussions/` 议题拍板 X/Y
 - **影响文档**(选 X):`requirements.md §4.6` 改写,`architecture.md §C` 不动
 - **影响文档**(选 Y):`architecture.md §C` 加迁移脚本规范小节,`requirements.md §4.6` 不动
 - **验收**:两份文档关于 schema 演进的表述一致,无相互打架
@@ -115,7 +115,7 @@
 
 **推荐 X**:`cancelled` 与 `error`/`skipped` 语义不同,审计查询按 `result='error'` 找真失败不被 cancel 噪声干扰。
 
-- **决策流程**:`discussions/` 议题拍板 X/Y
+- **决策流程**:`docs/discussions/` 议题拍板 X/Y
 - **影响文档**(选 X):
   - `architecture.md §I.2` 状态机改为 `pending → running → (ok | error | skipped | cancelled)`
   - `architecture.md §C` step_runs 表 CHECK 约束加 `cancelled`
@@ -130,7 +130,7 @@
 
 **推荐 X**:v1.0 workflow 全是 owner 策展的内置 5 个,无绕过动机;v1.x 自定义 role 共享时再扩展。但 role 仍校验 thread closed(否则 closed thread 还能被 role 写)。
 
-- **决策流程**:`discussions/` 议题拍板 X/Y
+- **决策流程**:`docs/discussions/` 议题拍板 X/Y
 - **影响文档**:
   - `architecture.md §K.2` 权限矩阵加注"role instance 写 post 校验 thread 是否 closed;ban 维度 v1.0 不作用于 role(v1.x 再议)"
   - `architecture.md §S` cancel/disable 行为不变,但加注 role 边界
@@ -216,7 +216,7 @@
 
 ## 八、决策清单(需 owner 拍板)
 
-下列 6 项需在 `discussions/` 开议题拍板后才能改文档:
+下列 6 项需在 `docs/discussions/` 开议题拍板后才能改文档:
 
 | # | 议题 | 候选 | 推荐 | 来源 |
 |---|---|---|---|---|
@@ -264,11 +264,11 @@
 | 字段 | 值 |
 |---|---|
 | 创建日期 | 2026-08-21 |
-| 来源 | `discussions/2026-08-21-architecture-evaluation.md` |
+| 来源 | `docs/discussions/2026-08-21-architecture-evaluation.md` |
 | 修复项总数 | 13(分 5 组 G1-G5) |
 | 需决策项 | 6(D1-D6) |
 | 直接执行项 | 7(G1.2 / G2.2 / G4.1 / G4.2 / G5.1-G5.4 中的 G5.1/5.2/5.3) |
 | 总估时 | 5.2 人日(不含决策讨论等待) |
 | 关键路径 | G1.1 → G3.2 |
-| 关联文件 | `architecture.md` / `requirements.md` / `discussions/2026-08-21-architecture-evaluation.md` |
+| 关联文件 | `architecture.md` / `requirements.md` / `docs/discussions/2026-08-21-architecture-evaluation.md` |
 | 后续动作 | owner 决定是否按本计划启动;启动顺序:先开 D1-D6 议题,拍板后改文档,逐项闭环 |
