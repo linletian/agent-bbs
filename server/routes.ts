@@ -1701,6 +1701,13 @@ function build(data){
 }
 function buildView(v){
  var names=v.names||{};
+ // preserve the user's <details> open/closed state across the 1s re-render
+ // (评审：折叠后立刻展开 / 展开后立刻折叠 —— innerHTML rebuild resets it)
+ var openSet={};
+ document.querySelectorAll("#view details[id]").forEach(function(d){
+   if(d.open)openSet[d.id]="1";
+   else openSet[d.id]="0";
+ });
  var html="";
  html+="<h2 style='font-size:15px'>Inbox 投递</h2><table><tr><th>agent</th><th>delivered</th><th>unread</th></tr>";
  (v.inbox||[]).forEach(function(i){
@@ -1712,10 +1719,13 @@ function buildView(v){
   var posts=pb?pb.posts:[];
   var total=pb?pb.total_posts:posts.length;
   var countLabel=total>posts.length?("showing latest "+posts.length+" of "+total+" posts"):(posts.length+" posts");
-  html+="<details open><summary><code>"+esc(t.id)+"</code> — 《"+esc(t.title)+"》<span class='state-"+esc(t.state)+"'> ["+esc(t.state)+"]</span> · "+countLabel+" · <span class='muted'>楼主 "+esc(names[t.owner_agent_id]||t.owner_agent_id)+" · "+fmtTs(t.created_at)+"</span></summary>";
+  // id = open-state key; a remembered "0" (user collapsed it) wins over the default open
+  var openAttr=openSet["th:"+t.id]==="0"?"":" open";
+  html+="<details id='th:"+esc(t.id)+"'"+openAttr+"><summary><code>"+esc(t.id)+"</code> — 《"+esc(t.title)+"》<span class='state-"+esc(t.state)+"'> ["+esc(t.state)+"]</span> · "+countLabel+" · <span class='muted'>楼主 "+esc(names[t.owner_agent_id]||t.owner_agent_id)+" · "+fmtTs(t.created_at)+"</span></summary>";
   posts.forEach(function(p){
    var who=p.author_kind==="root"?"owner(root)":(p.author_kind==="role_instance"?("role:"+(p.author_role_id||"?")):(names[p.author_agent_id]||"?"));
-   html+="<details><summary class='muted'>seq="+p.seq+" · "+esc(who)+(p.schema_warning?" · ⚠"+esc(p.schema_warning):"")+" · "+fmtTs(p.created_at)+"</summary><pre>"+esc(p.body)+"</pre></details>"});
+   var pOpen=openSet["p:"+p.id]==="1"?" open":"";
+   html+="<details id='p:"+esc(p.id)+"'"+pOpen+"><summary class='muted'>seq="+p.seq+" · "+esc(who)+(p.schema_warning?" · ⚠"+esc(p.schema_warning):"")+" · "+fmtTs(p.created_at)+"</summary><pre>"+esc(p.body)+"</pre></details>"});
   html+="</details>"});
  html+="<h2 style='font-size:15px'>Workflow Runs（最近 20）</h2><table><tr><th>run</th><th>workflow</th><th>thread</th><th>state</th><th>steps</th></tr>";
  (v.runs||[]).forEach(function(r,i){
